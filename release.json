@@ -1,0 +1,274 @@
+{
+  "version": "V1",
+  "contract": "AemaethStudent",
+  "compiler": "0.8.30+commit.73712a01",
+  "evm_version": "cancun",
+  "source_sha256": {
+    "contracts/Student.sol": "70b0656e4ee20c91416be96360c1072b7f646dfa893eb753204f54be0a741eed",
+    "contracts/Cues.sol": "0e16899e56b37554cda0ed2e859857861256832d32b5244c5c3dd3193555e893",
+    "contracts/Pages.sol": "f828f689967ced1eb24f0e1d41d3f01797c57c615b03ce37cd5bea641c67fb8e",
+    "contracts/Dialogue.sol": "97f57385978554231e8581aab92c6e50ee47415527f7eec5959a49353247a48b",
+    "contracts/Profile.sol": "2f0793548404265baa18d8820600a74ccace51825c08981c9395dd1fecb8a4f4"
+  },
+  "abi": [
+    {
+      "inputs": [
+        {
+          "internalType": "bytes",
+          "name": "links",
+          "type": "bytes"
+        }
+      ],
+      "stateMutability": "nonpayable",
+      "type": "constructor"
+    },
+    {
+      "inputs": [],
+      "name": "InvalidContext",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "PromptTooLong",
+      "type": "error"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "string",
+          "name": "prompt",
+          "type": "string"
+        },
+        {
+          "internalType": "uint256",
+          "name": "context",
+          "type": "uint256"
+        }
+      ],
+      "name": "chat",
+      "outputs": [
+        {
+          "internalType": "string",
+          "name": "",
+          "type": "string"
+        },
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "directory",
+      "outputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "engine",
+      "outputs": [
+        {
+          "internalType": "contract Pulse",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "string",
+          "name": "prompt",
+          "type": "string"
+        }
+      ],
+      "name": "reply",
+      "outputs": [
+        {
+          "internalType": "string",
+          "name": "answer",
+          "type": "string"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    }
+  ],
+  "selectors": {
+    "chat(string,uint256)": "aaa85f7c",
+    "directory()": "c41c2f24",
+    "engine()": "c9d4623f",
+    "reply(string)": "5ebe7c72"
+  },
+  "immutable_groups": {
+    "directory": [
+      {
+        "length": 32,
+        "start": 163
+      },
+      {
+        "length": 32,
+        "start": 261
+      },
+      {
+        "length": 32,
+        "start": 496
+      }
+    ],
+    "engine": [
+      {
+        "length": 32,
+        "start": 91
+      },
+      {
+        "length": 32,
+        "start": 982
+      }
+    ]
+  },
+  "runtime_bytes": 23535,
+  "normalized_runtime_sha256": "4077b35b7b0b084ce4cd9acf0831b0aac936b42550806dab03f3f16d6ecb44bc",
+  "cuePages": 7,
+  "constructorSha": "52973b86ee6d6d2ffa462343772c1b67e7019962c10f7c809bc96c5c5135d001",
+  "engine": {
+    "sha256": "6ce691368321373be7f6cdd039f7f745c0f8e8cec707016d9227db523d0aab7c",
+    "bytes": 2613,
+    "selectors": {
+      "speak(bytes,uint8,uint256,bytes[3],bytes)": "eed63321"
+    }
+  },
+  "entryGas": 5865209,
+  "decoder": {
+    "parameters": 2069504,
+    "bits": 1,
+    "width": 256,
+    "vocabulary": 1024,
+    "activeTokens": 970,
+    "packedWeightBytes": 262144,
+    "promptTokens": 32,
+    "maxTokens": 32,
+    "attentionPeriod": 4,
+    "projectionRows": 256,
+    "activeResidualRows": 5888,
+    "residualRows": 5888,
+    "teacher": "Astra 6.3",
+    "trainingPairs": 2363,
+    "fineTunePairs": 356,
+    "trainingTargets": 107326,
+    "fineTuneTargets": 5564
+  },
+  "pretraining": {
+    "bitcoin": {
+      "url": "https://bitcoin.org/bitcoin.pdf",
+      "sha256": "b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553",
+      "pages": 9,
+      "tokens": 3718,
+      "tokens_sha256": "7e72fa83b248570cc020138b9e029e89d0f6cce0d93bb92da26b5e7ab620af04"
+    },
+    "ethereum": {
+      "url": "https://ethereum.org/content/whitepaper/whitepaper-pdf/Ethereum_Whitepaper_-_Buterin_2014.pdf",
+      "sha256": "4cc15f99f5df56c8a7156188a9b9290c71e7dfd9a92093b028213c9a185c0a15",
+      "pages": 36,
+      "tokens": 14082,
+      "tokens_sha256": "cff3841295d4917c2c83f7a9cf4b6f3e7a3574b24908a520f309afde1bf43441"
+    }
+  },
+  "pages": [
+    {
+      "sha256": "7795afd88bfc81d4119410b4cc79d503fb7b96af52795956b37a4ff31b6d46eb",
+      "gas": 5362650
+    },
+    {
+      "sha256": "f87b152e9b41979938137cf028e680dfad0b5d3f6dabe6ca3b74f2ba6a4ed358",
+      "gas": 5365026
+    },
+    {
+      "sha256": "47f73923f459bdbed156fc470211d67926819ae7d95eca0c3e4bc045b6597816",
+      "gas": 5364990
+    },
+    {
+      "sha256": "cdd69d88f806bb4ccf1705825e47ab8d1816227f877217d184b0be34f4da6193",
+      "gas": 5344878
+    },
+    {
+      "sha256": "69125c2ccd8a00b11bad8e77200a8202a2c994b0f827f13a87301643999394c1",
+      "gas": 5356038
+    },
+    {
+      "sha256": "275927d6bb367781f71b35c4b90f538faf05058e7b51f25a9f3de12b99ab1061",
+      "gas": 5361078
+    },
+    {
+      "sha256": "8dfcf2710bdefc717b5e23f7d638e1d987b9e153ca6231b3baa7489863046ee1",
+      "gas": 3898579
+    },
+    {
+      "sha256": "0257bf0e85b347a1696ca142db86de8d26c8f8930b3bc10022ee2b6ca4f5b8f5",
+      "gas": 5367702
+    },
+    {
+      "sha256": "d551575d660d178c30bee2db55ca3b62fde67137d59f7f9481baa950c2097eb8",
+      "gas": 5368158
+    },
+    {
+      "sha256": "2f23ef547426be46d9fd51f2949df8a9fe6da9ac096d290559afe0e9f28ce439",
+      "gas": 5366442
+    },
+    {
+      "sha256": "d3625b6ea8582c533135ac3a802b6c503e76e9219ddefd9387ea11842156ab1b",
+      "gas": 5366202
+    },
+    {
+      "sha256": "556d0f6322fa76859808ce2f194146b055192370105ef07ae511a6d35a5843ed",
+      "gas": 5366430
+    },
+    {
+      "sha256": "eedc4dd90ce3c2c360fe36a87cc87ad766e245d35889bd86a8fd7a37d2eb2a4b",
+      "gas": 5366166
+    },
+    {
+      "sha256": "894e26ae78466aa6f1bedbd33fef9bb6e3241a4e5c48f0e340bae69a1a7592ae",
+      "gas": 5366358
+    },
+    {
+      "sha256": "1dcc7a65804fcba337e579c039b91626bcfe8e987cdbe4b85ab65f2f657ad9dc",
+      "gas": 5366202
+    },
+    {
+      "sha256": "b05ded82cc45130a071ae1b214deee0b488d6ac91908516a0c41fe9cf3fc5681",
+      "gas": 5366454
+    },
+    {
+      "sha256": "debe97cbf8cecda5714f406df5a3019c9f37710a888377c405b1e6a8d7ec71be",
+      "gas": 5365638
+    },
+    {
+      "sha256": "be1a198757a9fb365879b25de0be63d60062fc713b90e5048fdd193a11cdfe73",
+      "gas": 5362518
+    },
+    {
+      "sha256": "334676d07ac2e0ceee066a8da1d6e6a1da6241c7b0a51238b2345233095d20c0",
+      "gas": 933556
+    }
+  ],
+  "artifact_sha256": {
+    "router.bin": "1540178ccce6db785e76f753aee45f65014c2fa1162feafb59b86ce691c7d592",
+    "weights.bin": "ae5c1e986a1a7494e28ddcc5bcf7d8626d78cf7f8390b5463bbaa57ea1287a26",
+    "tokenizer.bin": "38cda3995321b61a4e8b648d1c71b89dd0e980dec07761536a9e9cba21c55e9f",
+    "deployment.bin": "a7bfa02375deb1c5a344ddc2e164a2e8e1f5f3c55417dc7bce4df9508241646f",
+    "preview.bin": "5cfc23def78c0973ff15afd68be3fd76bb424adffc3e2e37ab3d16ff275daa60"
+  }
+}
