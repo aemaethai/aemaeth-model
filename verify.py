@@ -21,6 +21,7 @@ def verify_sources(release, compiler):
     path = "contracts/Student.sol"
     settings = {
         "viaIR": True, "optimizer": {"enabled": True, "runs": 1}, "evmVersion": "cancun",
+        "metadata": {"appendCBOR": False},
         "outputSelection": {path: {
             "AemaethStudent": ["abi", "metadata", "evm.bytecode.object", "evm.deployedBytecode.object",
                                "evm.methodIdentifiers"],

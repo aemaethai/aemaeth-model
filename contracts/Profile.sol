@@ -35,16 +35,23 @@ library Profile {
 
     function field(uint256 data) private pure returns (bytes memory value, uint256 rest) {
         value = new bytes(29);
-        uint256 n;
-        while (data & 63 != 0) {
-            uint8 c = uint8(data & 63);
-            if (c != 32) c |= 64;
-            if (n == 29 || (c != 32 && !letter(bytes1(c)))) revert InvalidContext();
-            value[n++] = bytes1(c);
-            data >>= 6;
+        bool malformed;
+        assembly ("memory-safe") {
+            let n := 0
+            for {} and(data, 63) { data := shr(6, data) } {
+                let c := and(data, 63)
+                if iszero(eq(c, 32)) {
+                    c := or(c, 64)
+                    if iszero(lt(sub(or(c, 32), 97), 26)) { malformed := 1 break }
+                }
+                if eq(n, 29) { malformed := 1 break }
+                mstore8(add(add(value, 32), n), c)
+                n := add(n, 1)
+            }
+            mstore(value, n)
+            rest := shr(6, data)
         }
-        assembly ("memory-safe") { mstore(value, n) }
-        rest = data >> 6;
+        if (malformed) revert InvalidContext();
     }
 
     function decode(uint256 state) internal pure returns (Facts memory f) {
@@ -62,43 +69,50 @@ library Profile {
     function encode(Facts memory f) internal pure returns (uint256 data) {
         data = (uint256(f.meal) << 16) | (uint256(f.color) << 56) |
             (uint256(f.favorite) << 60) | (uint256(f.mood) << 64);
-        if (f.name.length + f.place.length + f.pet.length == 0) return data;
-        bytes memory fields = bytes.concat(f.name, hex"00", f.place, hex"00", f.pet);
-        // At most 29 letters plus the two field separators fit in a profile.
-        unchecked {
-            for (uint256 i; i < fields.length; ++i) data |= (uint256(uint8(fields[i])) & 63) << (67 + i * 6);
-        }
-    }
-
-    function precedes(bytes memory text, uint256 start, bytes memory phrase) private pure returns (bool) {
-        if (start < phrase.length) return false;
-        // All indices are below start, a validated cursor into the prompt.
-        unchecked {
-            uint256 at = start - phrase.length;
-            if (at > 0 && letter(text[at-1])) return false;
-            for (uint256 i; i < phrase.length; ++i) {
-                if ((uint8(text[at+i]) | 32) != (uint8(phrase[i]) | 32)) return false;
-            }
-            return true;
-        }
-    }
-
-    // Match alternatives backwards without allocating each one separately.
-    // The separator isn't part of a phrase, even when the input contains it.
-    function followsAny(bytes memory text, uint256 start, bytes memory options) private pure returns (bool) {
-        uint256 end = options.length;
-        unchecked {
-            while (end > 0) {
-                uint256 at = start;
-                bool matchWord = true;
-                while (end > 0 && options[--end] != "|") {
-                    if (matchWord && (at == 0 || (uint8(text[--at]) | 32) != (uint8(options[end]) | 32)))
-                        matchWord = false;
+        // First three fields of Facts, separated by an empty six-bit lane.
+        // Capture and decode both bound their combined length to 29.
+        assembly ("memory-safe") {
+            let shift := 67
+            for { let p := f } lt(p, add(f, 96)) { p := add(p, 32) } {
+                let at := mload(p)
+                let end := add(at, mload(at))
+                for {} lt(at, end) { shift := add(shift, 6) } {
+                    at := add(at, 1)
+                    data := or(data, shl(shift, and(mload(at), 63)))
                 }
-                if (matchWord && (at == 0 || !letter(text[at - 1]))) return true;
+                shift := add(shift, 6)
             }
         }
-        return false;
+    }
+
+    // Each alternative fits in one word (longest: 21 bytes). A prompt can
+    // contain 128 short clauses, so compare a whole suffix at a time.
+    function followsAny(bytes memory text, uint256 start, bytes memory options) private pure returns (bool found) {
+        assembly ("memory-safe") {
+            let ones := 0x0101010101010101010101010101010101010101010101010101010101010101
+            let low := mul(ones, 127)
+            let tail := mload(add(text, start))
+            for { let end := mload(options) } end {} {
+                let chunk := mload(add(options, end))
+                let x := xor(chunk, mul(ones, 124))
+                // Mark the high bit of each '|' byte. Count the bytes to the
+                // right of the last marker, capped by the remaining length.
+                let bars := not(or(or(add(and(x, low), low), x), low))
+                let mask := and(not(low), sub(and(bars, sub(0, bars)), 1))
+                let n := shr(248, mul(ones, shr(7, mask)))
+                if gt(n, end) { n := end }
+                if iszero(gt(n, start)) {
+                    let diff := and(xor(tail, chunk), not(shl(5, ones)))
+                    if iszero(shl(sub(256, shl(3, n)), diff)) {
+                        if eq(start, n) { found := 1 break }
+                        let c := or(and(mload(add(text, sub(start, n))), 255), 32)
+                        if iszero(lt(sub(c, 97), 26)) { found := 1 break }
+                    }
+                }
+                if eq(n, end) { break }
+                end := sub(end, add(n, 1))
+            }
+        }
     }
 
     function copy(bytes memory text, uint256 start, uint256 end) private pure returns (bytes memory result) {
@@ -107,7 +121,12 @@ library Profile {
     }
 
     function wordStart(bytes memory text, uint256 end) private pure returns (uint256) {
-        unchecked { while (end > 0 && letter(text[end - 1])) --end; }
+        assembly ("memory-safe") {
+            for {} end { end := sub(end, 1) } {
+                let lower := or(and(mload(add(text, end)), 255), 32)
+                if iszero(lt(sub(lower, 97), 26)) { break }
+            }
+        }
         return end;
     }
 
@@ -184,12 +203,12 @@ library Profile {
     function eat(Facts memory f, bytes memory text, uint256 end, uint256 tags) private pure returns (bool) {
         // "Had" alone can also refer to a dream. Require a familiar food,
         // a meal time or a description of what came with it.
-        bool course = tags & (1 << 85) != 0 || (end + 6 <= text.length && precedes(text, end + 6, "with "));
-        if (end > 5 && precedes(text, end, "today")) end -= 6;
-        else if (end > 15 && precedes(text, end, "on the way home")) end -= 16;
+        bool course = tags & (1 << 85) != 0 || (end + 6 <= text.length && followsAny(text, end + 6, "with "));
+        if (end > 5 && followsAny(text, end, "today")) end -= 6;
+        else if (end > 15 && followsAny(text, end, "on the way home")) end -= 16;
         if (end > 10 && followsAny(text, end, "for dinner|for supper|for brunch")) { end -= 11; course = true; }
-        else if (precedes(text, end, "for lunch") && end > 9) { end -= 10; course = true; }
-        else if (precedes(text, end, "for breakfast") && end > 13) { end -= 14; course = true; }
+        else if (followsAny(text, end, "for lunch") && end > 9) { end -= 10; course = true; }
+        else if (followsAny(text, end, "for breakfast") && end > 13) { end -= 14; course = true; }
         uint256 start = wordStart(text, end);
         if (end == start || end - start > 8 || followsAny(text, end, "a|an")) return false;
         uint256 at = start;
@@ -199,11 +218,11 @@ library Profile {
             color = shade(text, before, start - 1);
             if (color != 0) at = before;
         }
-        if (precedes(text, at, "an ")) at -= 3;
-        else if (precedes(text, at, "a ")) at -= 2;
-        else if (precedes(text, at, "some ")) at -= 5;
+        if (followsAny(text, at, "an ")) at -= 3;
+        else if (followsAny(text, at, "a ")) at -= 2;
+        else if (followsAny(text, at, "some ")) at -= 5;
         if (!followsAny(text, at, "ate |eat |eating |having ") &&
-            !(course && precedes(text, at, "had "))) return false;
+            !(course && followsAny(text, at, "had "))) return false;
         uint40 item;
         while (end > start) item = (item << 5) | (uint8(text[--end]) & 31);
         f.meal = item;
@@ -224,7 +243,7 @@ library Profile {
                 // A color can have a qualifier after it. A mid-clause word
                 // is never a new name, even after "what do I go by ...".
                 if (tags & ((1 << 102) | 256 | 32) == ((1 << 102) | 256) && text[i] == " " &&
-                    i + 7 <= text.length && precedes(text, i + 7, "is my ")) {
+                    i + 7 <= text.length && followsAny(text, i + 7, "is my ")) {
                     uint8 c = shade(text, wordStart(text, i), i);
                     if (c != 0) { f.favorite = c; saved = PREFERENCE; }
                 }
@@ -235,7 +254,7 @@ library Profile {
                     continue;
                 }
                 if (tags & (4 | 32 | 2) == 4 && text[i] == " " && i + 6 <= text.length &&
-                    precedes(text, i + 6, "with ") && eat(f, text, i, tags)) {
+                    followsAny(text, i + 6, "with ") && eat(f, text, i, tags)) {
                     saved = f.color == 0 ? 47 : 48;
                     continue;
                 }
@@ -261,19 +280,19 @@ library Profile {
         // and "What did I ask you to call me?". Only unwrap this one form.
         if (end != 0 && text[end - 1] == "?" && tags & ((1 << 75) | 32) == 1 << 75) {
             uint256 until = end - 1;
-            if (until > 8 && precedes(text, until, "instead")) until -= 8;
+            if (until > 8 && followsAny(text, until, "instead")) until -= 8;
             uint256 first = wordStart(text, until);
-            if (first < until && text[first] >= "A" && text[first] <= "Z" && precedes(text, first, "call me "))
+            if (first < until && text[first] >= "A" && text[first] <= "Z" && followsAny(text, first, "call me "))
                 end = until;
         }
         while (end > 0 && (text[end-1] == "." || text[end-1] == "!" || text[end-1] == " ")) --end;
         if (tags & 2048 != 0) {
-            if (end > 10 && precedes(text, end, "by the way")) end -= 11;
-            else if (end > 3 && precedes(text, end, "btw")) end -= 4;
+            if (end > 10 && followsAny(text, end, "by the way")) end -= 11;
+            else if (end > 3 && followsAny(text, end, "btw")) end -= 4;
         }
         uint256 start = wordStart(text, end);
         if (start == end) return 0;
-        bool replacing = start >= 12 && precedes(text, start, "instead of ");
+        bool replacing = start >= 12 && followsAny(text, start, "instead of ");
         if (replacing || (end > 7 && followsAny(text, end, "instead|for now"))) {
             end = replacing ? start - 12 : end - 8;
             start = wordStart(text, end);
@@ -288,7 +307,7 @@ library Profile {
             return first ? 27 : 46;
         }
         if (tags & 64 != 0) {
-            uint256 until = end > 4 && precedes(text, end, "now") ? end - 4 : end;
+            uint256 until = end > 4 && followsAny(text, end, "now") ? end - 4 : end;
             bytes memory place = home(text, until == end ? start : wordStart(text, until), until);
             if (place.length != 0) {
                 if (place.length + f.name.length + f.pet.length > 29) return NO_ROOM;
@@ -311,7 +330,7 @@ library Profile {
             return f.color == 0 ? 47 : 48;
         // Some colors also name technical topics (e.g. the Yellow Paper).
         // Only an explicit preference or a reply describing a meal binds one.
-        if (previous == 36 && precedes(text, end, "myself") && end > 7) {
+        if (previous == 36 && followsAny(text, end, "myself") && end > 7) {
             end -= 7;
             start = wordStart(text, end);
             tags |= 8;
@@ -320,7 +339,7 @@ library Profile {
             uint8 c = shade(text, start, end);
             if (c == 0) return 0;
             if (followsAny(text, start, "i prefer the color |i prefer the colour ") ||
-                (tags & 256 != 0 && tags & 16 != 0 && precedes(text, start, "is ")) ||
+                (tags & 256 != 0 && tags & 16 != 0 && followsAny(text, start, "is ")) ||
                 ((previous == 36 || previous == PREFERENCE + 2) && (start == 0 ||
                  followsAny(text, start, unicode"mine is |mine's |mine’s |i like |go for |i prefer ")))) {
                 f.favorite = c;
@@ -336,13 +355,13 @@ library Profile {
         if (followsAny(text, at, "sort of |kind of ")) at -= 8;
         if (followsAny(text, at, "bright |golden |mostly |almost ")) at -= 7;
         else if (followsAny(text, at, "dark |deep |pale |it's ")) at -= 5;
-        else if (precedes(text, at, "light ")) at -= 6;
-        if (precedes(text, at, "really ")) at -= 7;
-        if (precedes(text, at, "a ")) at -= 2;
-        if (precedes(text, at, "was ")) at -= 4;
-        else if (precedes(text, at, "is ")) at -= 3;
+        else if (followsAny(text, at, "light ")) at -= 6;
+        if (followsAny(text, at, "really ")) at -= 7;
+        if (followsAny(text, at, "a ")) at -= 2;
+        if (followsAny(text, at, "was ")) at -= 4;
+        else if (followsAny(text, at, "is ")) at -= 3;
         else if (at != 0) return false;
-        if (at != 0 && !precedes(text, at, "it ") && !precedes(text, at, bytes.concat(foodName(f.meal), " ")))
+        if (at != 0 && !followsAny(text, at, "it ") && !followsAny(text, at, bytes.concat(foodName(f.meal), " ")))
             return false;
         f.color = c;
         return true;
@@ -362,14 +381,30 @@ library Profile {
         return copy("happya bit downanxiousboredtiredcalmlonely", uint8(offsets[mood]), uint8(offsets[mood + 1]));
     }
 
-    // The model supplies the framing words. Include only facts actually present.
+    function append(bytes memory text, bytes memory prefix, bytes memory value) private pure {
+        assembly ("memory-safe") {
+            let p := add(add(text, 32), mload(text))
+            mcopy(p, add(prefix, 32), mload(prefix))
+            p := add(p, mload(prefix))
+            mcopy(p, add(value, 32), mload(value))
+            p := add(p, mload(value))
+            mstore8(p, 46)
+            mstore8(add(p, 1), 32)
+            mstore(text, sub(p, add(text, 30)))
+        }
+    }
+
+    // One allocation: six prefixes and separators, 29 profile characters,
+    // a meal (15), a color (6) and a mood (10) fit in 192 bytes.
     function summary(Facts memory f) private pure returns (bytes memory text) {
-        if (f.name.length != 0) text = bytes.concat("You go by ", f.name, ". ");
-        if (f.place.length != 0) text = bytes.concat(text, "You mentioned ", f.place, ". ");
-        if (f.pet.length != 0) text = bytes.concat(text, "Your pet is called ", f.pet, ". ");
-        if (f.meal != 0) text = bytes.concat(text, "You told me about your ", meal(f), ". ");
-        if (f.favorite != 0) text = bytes.concat(text, "Your favorite color is ", colorName(f.favorite), ". ");
-        if (f.mood != 0) text = bytes.concat(text, "You sounded ", moodName(f.mood), ". ");
+        text = new bytes(192);
+        assembly ("memory-safe") { mstore(text, 0) }
+        if (f.name.length != 0) append(text, "You go by ", f.name);
+        if (f.place.length != 0) append(text, "You mentioned ", f.place);
+        if (f.pet.length != 0) append(text, "Your pet is called ", f.pet);
+        if (f.meal != 0) append(text, "You told me about your ", meal(f));
+        if (f.favorite != 0) append(text, "Your favorite color is ", colorName(f.favorite));
+        if (f.mood != 0) append(text, "You sounded ", moodName(f.mood));
         if (text.length != 0) assembly ("memory-safe") { mstore(text, sub(mload(text), 1)) }
     }
 

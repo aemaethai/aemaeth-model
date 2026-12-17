@@ -44,7 +44,9 @@ The [router](contracts/Cues.sol) scores words and word pairs. [Dialogue](contrac
 
 The decoder has 2,069,504 active binary parameters. The packed file also holds reserved rows. Training started from random initialization using the Bitcoin and Ethereum whitepapers, conversations, history and teaching examples. The manifest identifies the paper editions. The training examples and PDFs are not redistributed here.
 
-To reconstruct the contract pages, split the router and the concatenated `weights.bin` + `tokenizer.bin` **separately** into chunks of at most 24,575 bytes. Prefix each with `0x00` (STOP). The router pages come first. The constructor takes a `bytes` directory: a one-byte router page count followed by the ordered 20-byte page addresses. [run.py](run.py) builds the 19 pages and the entry in memory; the entry creates its own directory and neural engine.
+The raw weights, tokenizer and router are the reference model. For deployment, [router.py](router.py) packs repeated votes, association edges and sparse rule masks. [decoder.py](decoder.py) stores binary rows using references and the exact bits that differ, and packs the tokenizer. The EVM reads these compact pages directly. Nothing is pruned or fetched from an external data source.
+
+[run.py](run.py) reconstructs the deployment locally. Split `pack_router(router)` and `pack_decoder(weights, tokenizer)` **separately** into chunks of at most 24,575 bytes. Prefix each with `0x00` (STOP), router pages first. The constructor takes a `bytes` directory: a one-byte router page count followed by the ordered 20-byte page addresses. The entry creates its own directory and neural engine. Use the page hashes and bytecode from the same release; a different packing changes the fingerprint.
 
 ## Verify offline
 
@@ -53,7 +55,7 @@ python verify.py
 python verify.py --solc /path/to/solc
 ```
 
-The first command verifies the files and page hashes, then exercises identity, abstention, recall and reset in the EVM. The second also rebuilds the Solidity programs with **solc 0.8.30+commit.73712a01**, Cancun, via IR, optimizer enabled with one run. It compares creation bytecode, runtime hashes and ABI against the manifest. Neither command retrains the model.
+The first command verifies the files and page hashes, then exercises identity, abstention, recall and reset in the EVM. The second also rebuilds the Solidity programs with **solc 0.8.30+commit.73712a01**, Cancun, via IR, optimizer enabled with one run and `metadata.appendCBOR` disabled. It compares creation bytecode, runtime hashes and ABI against the manifest. Neither command retrains the model.
 
 `constructorSha` identifies this release. It is SHA-256 over the binary SHA-256 digests of the deployment and preview programs, the one-byte router page count and the ordered binary SHA-256 digests of every STOP-prefixed page. Compare this fingerprint against a trusted release before using a deployment. These checks are not a security audit.
 

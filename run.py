@@ -6,6 +6,13 @@ from pathlib import Path
 
 from pyrevm import BlockEnv, CfgEnv, EVM, Env
 
+if __package__:
+    from .decoder import pack_decoder
+    from .router import pack_router
+else:
+    from decoder import pack_decoder
+    from router import pack_router
+
 MODEL = Path(__file__).resolve().parent
 PAGE_SIZE = 24_575  # One byte of contract code is reserved for STOP.
 SENDER = "0x000000000000000000000000000000000000cafe"
@@ -26,12 +33,12 @@ def load_release():
         for start in range(0, len(data), PAGE_SIZE):
             yield b"\0" + data[start:start + PAGE_SIZE]
 
-    router = artifact("router.bin")
+    router = pack_router(artifact("router.bin"))
     weights = artifact("weights.bin")
-    decoder = weights + artifact("tokenizer.bin")
     split = release["cuePages"]
     if len(weights) != release["decoder"]["packedWeightBytes"]:
         raise ValueError("Decoder weight count differs from the release")
+    decoder = pack_decoder(weights, artifact("tokenizer.bin"))
     for stream, records in ((router, release["pages"][:split]), (decoder, release["pages"][split:])):
         for code, page in zip(pages(stream), records, strict=True):
             page["code"] = "0x" + code.hex()
