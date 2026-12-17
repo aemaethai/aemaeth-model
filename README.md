@@ -2,9 +2,15 @@
 
 A small conversational language model that runs inside the Ethereum Virtual Machine. The EVM reads the prompt, selects a topic and generates a reply one token at a time. Python starts a local EVM and passes the input and output across the contract boundary. It does not generate the text.
 
-This is the **inference release**: trained weights, tokenizer, router, Solidity source and compiled programs. No wallet, RPC provider, external AI service or GPU is needed. There is no live deployment implied by this repository.
+This is the **inference release**: trained weights, tokenizer, router, Solidity source and compiled programs. You can run it locally without a wallet, RPC provider, external AI service or GPU.
 
-## Talk to Aemaeth
+## Try it on Sepolia
+
+**V1 Soul contract (Ethereum Sepolia testnet):** [`0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0`](https://sepolia.etherscan.io/address/0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0#readContract#F4)
+
+Open the contract on Etherscan, enter `Do you dream?` in the `reply` prompt and click **Query**. This read-only call requires no wallet or gas fee.
+
+## Run locally
 
 Use Python 3.12. From the repository root:
 
