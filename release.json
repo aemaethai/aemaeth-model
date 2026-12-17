@@ -4,11 +4,12 @@
   "compiler": "0.8.30+commit.73712a01",
   "evm_version": "cancun",
   "source_sha256": {
-    "contracts/Student.sol": "e202e250d63c7bfcea05fef3bb5d0569c5c6c553c7c7b0ebeebba3c9f3cd77d2",
+    "contracts/Student.sol": "1bf26f946cbad05d8b69ae462a2758be2af320ddd79b8371c300236f3a2cabe1",
     "contracts/Cues.sol": "563fb5a93af8a5e02030cc84efb115237ff382ef0b76924256b627fd54646877",
     "contracts/Pages.sol": "f828f689967ced1eb24f0e1d41d3f01797c57c615b03ce37cd5bea641c67fb8e",
     "contracts/Dialogue.sol": "97f57385978554231e8581aab92c6e50ee47415527f7eec5959a49353247a48b",
-    "contracts/Profile.sol": "74453fd10bc943f66251518f0d96f2a88575ad4bcad76b789a426d66235c4057"
+    "contracts/Profile.sol": "74453fd10bc943f66251518f0d96f2a88575ad4bcad76b789a426d66235c4057",
+    "contracts/EtherPrice.sol": "26e7407195ca07ae33e1b5c2aa46f27ff417eab833267fc767e243e421f34e09"
   },
   "abi": [
     {
@@ -135,22 +136,23 @@
       },
       {
         "length": 32,
-        "start": 982
+        "start": 962
       }
     ]
   },
-  "runtime_bytes": 23450,
-  "normalized_runtime_sha256": "d1cb870414472afe2f831795424a65af08003a7791fbd848cfb02e41475d097d",
+  "runtime_bytes": 23586,
+  "normalized_runtime_sha256": "3eb1218607abc35a01940d53c5573eb28c1e5584c6e8693b75919c2e7df30802",
   "cuePages": 5,
-  "constructorSha": "a358fa4fd940bc5ee875ed0e26877ff208d99dcd71a6d627d4465e67bcb10eda",
+  "constructorSha": "b3b554c8d290ad30932c6045696932365fcecead3c889b3c374a78c491f05006",
   "engine": {
-    "sha256": "4b042e232396cc4c3a2704872a94c822d60b9a2f5824a62a535cfd9159a943af",
-    "bytes": 4976,
+    "sha256": "bb739d0cbca242f075a610a23b29ecb1f328797c2ec426b57fa23561fd987d8e",
+    "bytes": 8437,
     "selectors": {
+      "quote(bytes)": "edfa3568",
       "speak(bytes,uint8,uint256,bytes[3],bytes)": "eed63321"
     }
   },
-  "entryGas": 6335534,
+  "entryGas": 7114009,
   "decoder": {
     "parameters": 2069504,
     "bits": 1,
@@ -248,7 +250,7 @@
     "router.bin": "1540178ccce6db785e76f753aee45f65014c2fa1162feafb59b86ce691c7d592",
     "weights.bin": "ae5c1e986a1a7494e28ddcc5bcf7d8626d78cf7f8390b5463bbaa57ea1287a26",
     "tokenizer.bin": "38cda3995321b61a4e8b648d1c71b89dd0e980dec07761536a9e9cba21c55e9f",
-    "deployment.bin": "3d4b20e0a4921636e074075608b9f9d14a0192611c4f6179394b70a4d1837eb5",
-    "preview.bin": "e68171ed21b3416807df45625724dd3ac209e69c59bfcbd6b122ac778f507526"
+    "deployment.bin": "6f649540f7dae6b74010e5c8266f543133e959c03e65c0ee94d6ba12416f3699",
+    "preview.bin": "ff19f1db65a6ab5c2ab39f1fd6d7a51907ecf2610c1c3132d4d911664e99e91d"
   }
 }

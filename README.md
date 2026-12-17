@@ -31,6 +31,12 @@ Prompts are limited to **256 UTF-8 bytes**. The decoder reads up to 32 prompt to
 
 The [router](contracts/Cues.sol) scores words and word pairs. [Dialogue](contracts/Dialogue.sol) combines those scores with conversation cues and a [compact profile](contracts/Profile.sol). The decoder uses 256 binary channels, gated memory, hard attention every fourth step and a sparse token-history projection. It scores all 1,024 token embeddings at each step. The chain ID, block number, context and prompt can influence the opening. The same inputs at the same block reproduce the same reply.
 
+### ETH/USD
+
+On Ethereum mainnet, `chat("What price is Ethereum?", context)` and `reply("ETH/USD")` read [Chainlink’s ETH/USD feed](https://data.chain.link/feeds/ethereum/mainnet/eth-usd) at the queried block. The [price reader](contracts/EtherPrice.sol) reports the USD reference price of **one ETH** rounded to cents and the feed's UTC update time. It leaves conversation context unchanged. Use `eth_call` for a read without a signature or transaction fee.
+
+The contract uses the fixed mainnet proxy `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419`. If the feed is unavailable, invalid, or older than one hour, the Soul declines to quote. The offline runner and other chains do not provide a live price. This is not an exchange rate guarantee, a forecast, or a gas fee estimate.
+
 ## Release files
 
 | File | Contents |

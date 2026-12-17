@@ -4,6 +4,8 @@ pragma solidity 0.8.30;
 import {Pages, Weights} from "./Pages.sol";
 import {Cues} from "./Cues.sol";
 import {Dialogue} from "./Dialogue.sol";
+import {EtherPrice} from "./EtherPrice.sol";
+import {Profile} from "./Profile.sol";
 
 /// Each EVM word represents 256 signs. The decoder reads tied token embeddings,
 /// write gates, a dense projection, sparse residuals and finally the tokenizer.
@@ -426,8 +428,12 @@ library Neural {
     }
 }
 
-/// Separate code limit for neural math. Created by the entry, with no admin.
+/// Separate code limit for inference and the read-only price tool. No admin.
 contract Pulse {
+    function quote(bytes memory text) external view returns (string memory) {
+        return EtherPrice.answer(text);
+    }
+
     function speak(bytes memory links, uint8 topic, uint256 seed, bytes[3] memory slots, bytes memory text)
         external view returns (string memory)
     {
@@ -443,6 +449,11 @@ contract AemaethStudent is Pages {
     function respond(bytes memory text, uint256 context, bytes memory cues, bytes memory links)
         internal view override returns (string memory, uint256)
     {
+        string memory price = engine.quote(text);
+        if (bytes(price).length != 0) {
+            Profile.decode(context);
+            return (price, context);
+        }
         (uint8 topic, uint256 seed, bytes[3] memory slots, uint256 next) = Dialogue.prepare(text, context, cues);
         if (topic == Cues.UNKNOWN) return ("", next);
         return (engine.speak(links, topic, seed, slots, text), next);
@@ -454,9 +465,17 @@ contract StudentPreview {
         bytes memory links = bytes.concat(hex"00", addresses);
         bytes memory output;
         if (links[1] != 0) {
-            (uint8 topic, uint256 seed, bytes[3] memory slots, uint256 next) = Dialogue.prepare(input, context, Weights.read(links, true));
-            if (topic != Cues.UNKNOWN) output = abi.encode(topic, seed, slots, input);
-            context = next;
+            bytes memory price = bytes(EtherPrice.answer(input));
+            if (price.length != 0) {
+                Profile.decode(context);
+                // A neural handoff starts with a zero-padded uint8. Mark a
+                // complete first-stage reply so the client skips the decoder.
+                output = bytes.concat(hex"ff", price);
+            } else {
+                (uint8 topic, uint256 seed, bytes[3] memory slots, uint256 next) = Dialogue.prepare(input, context, Weights.read(links, true));
+                if (topic != Cues.UNKNOWN) output = abi.encode(topic, seed, slots, input);
+                context = next;
+            }
         } else {
             (uint8 topic, uint256 seed, bytes[3] memory slots, bytes memory text) = abi.decode(input, (uint8, uint256, bytes[3], bytes));
             output = bytes(Neural.generate(links, topic, seed, slots, text));

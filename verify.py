@@ -9,7 +9,7 @@ from run import MODEL, local_model
 
 def verify_sources(release, compiler):
     sources = {}
-    for name in ("Student", "Cues", "Pages", "Dialogue", "Profile"):
+    for name in ("Student", "Cues", "Pages", "Dialogue", "Profile", "EtherPrice"):
         path = f"contracts/{name}.sol"
         data = (MODEL / path).read_bytes()
         if sha256(data).hexdigest() != release["source_sha256"][path]:
@@ -57,6 +57,9 @@ def verify_chat(model):
     if "Aemaeth" not in answer or "Ethereum" not in answer:
         raise ValueError(f"Unexpected identity: {answer!r}")
     _, context = model.read("Call me Mira")
+    quote, after = model.read("What price is Ethereum?", context)
+    if "Ethereum mainnet" not in quote or "$" in quote or after != context:
+        raise ValueError("Offline price request invented a quote or changed memory")
     abstention, context = model.read("What is gas?", context)
     recalled, context = model.read("What's my name?", context)
     if abstention or "Mira" not in recalled:
@@ -64,7 +67,7 @@ def verify_chat(model):
     _, context = model.read("Forget everything", context)
     if context or "Mira" in model.read("What's my name?", context)[0]:
         raise ValueError("Conversation reset failed")
-    print("Identity, abstention, recall and reset passed in the local EVM.")
+    print("Identity, offline price handling, abstention, recall and reset passed in the local EVM.")
 
 
 if __name__ == "__main__":
