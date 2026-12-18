@@ -1,4 +1,4 @@
-# Aemaeth · V1 Soul
+# Aemaeth · Language and V1 Soul
 
 A small conversational language model that runs inside the Ethereum Virtual Machine. The EVM reads the prompt, selects a topic and generates a reply one token at a time. Python starts a local EVM and passes the input and output across the contract boundary. It does not generate the text.
 
@@ -6,9 +6,21 @@ This is the **inference release**: trained weights, tokenizer, router, Solidity 
 
 ## Try it on Sepolia
 
+**Aemaeth Language:** [`0x9B512752cA06a236456100b720809881962b67bc`](https://sepolia.etherscan.io/address/0x9B512752cA06a236456100b720809881962b67bc#code)
+
+Ask a question with [Foundry](https://getfoundry.sh/cast/) or the [Language ABI](language/release.json). These are read-only calls on Ethereum Sepolia (chain ID 11155111). No wallet or ETH required.
+
+```sh
+export ETH_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
+language=0x9B512752cA06a236456100b720809881962b67bc
+cast call "$language" 'prompt(string)(string)' 'What is gravity?'
+cast call "$language" 'chat(string,uint256)(string,uint256)' 'Call me Mira' 0
+cast call "$language" 'complete(string,uint256)(string)' 'Once upon a time' 0
+```
+
 **V1 Soul contract (Ethereum Sepolia testnet):** [`0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0`](https://sepolia.etherscan.io/address/0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0#readContract#F4)
 
-Open the contract on Etherscan, enter `Do you dream?` in the `reply` prompt and click **Query**. This read-only call requires no wallet or gas fee.
+Language uses this unchanged V1 contract as its voice. On V1, the one-shot function is `reply`, not `prompt`. You can query `reply` directly on V1's Etherscan **Read Contract** tab.
 
 ## Run locally
 
@@ -18,15 +30,30 @@ Use Python 3.12. From the repository root:
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python run.py "Do you dream?"
-python run.py
+python language.py "What is gravity?"
+python language.py --complete "Once upon a time" --seed 0
+python language.py
 ```
 
 In an interactive session, try `Call me Mira`, `What's my name?` and `Forget everything`. A blank line ends the session. The runner fixes the chain ID and block number for reproducibility. A block mentioned in a local reply is not a live network reading.
 
-The Soul has a narrow English vocabulary. It can repeat itself, misunderstand a question or get a fact wrong. An empty contract reply means the Soul abstained; the runner prints `[Soul abstained]`. There is no fallback model. The history reader, blockchain tools, website and training pipeline are not part of this release.
+For V1 alone, run `python run.py "Do you dream?"` or `python run.py`. Both models have limited English vocabularies and can repeat themselves, misunderstand a question or get a fact wrong. V1 can abstain with an empty string; Language asks for clarification instead. Neither runner calls an external model. The website and training pipeline are not included.
 
-## Inference
+## Language inference
+
+[`AemaethLanguage`](language/contracts/Language.sol) exposes three read-only text functions:
+
+- `prompt(string message) → string answer` — one question with no prior context. Equivalent to taking just the answer from `chat(message, 0)`.
+- `chat(string message, uint256 context) → (string answer, uint256 next)` — start at `0`, then pass `next` back unchanged with the next message. Use a bigint, not a JavaScript `Number`. Try “What is Ethereum?” then “When did it launch?”.
+- `complete(string prefix, uint256 seed) → string` — returns only the continuation. Seed zero chooses the most likely next token; other seeds sample reproducibly. The CLI prints the prefix and continuation together.
+
+Each input is limited to 256 UTF-8 bytes. The context can carry a few personal details, a topic, a short story or a small reasoning problem, not a full transcript. It is not stored on-chain or encrypted. Your RPC provider sees the text and context.
+
+The [runner](language.py) checks the V1 fingerprint and reconstructs 656 data pages from the [Language artifacts](language/artifacts). It deploys Deductions, Experts and the entry contract into the same local EVM as V1. The [manifest](language/release.json) records the ABI, source units, page order, dimensions and checksums. The Language programs and data occupy 16,150,771 deployed bytes in addition to V1.
+
+The English decoder learned from [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories). Semantic training used Minish Lab's [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M), [blink-8M](https://huggingface.co/minishlab/blink-8M) and [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M). You don't need these datasets or teacher models to run inference.
+
+## V1 Soul inference
 
 [`AemaethStudent`](contracts/Student.sol) implements two read-only calls:
 
@@ -43,7 +70,7 @@ On Ethereum mainnet, `chat("What price is Ethereum?", context)` and `reply("ETH/
 
 The contract uses the fixed mainnet proxy `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419`. If the feed is unavailable, invalid, or older than one hour, the Soul declines to quote. The offline runner and other chains do not provide a live price. This is not an exchange rate guarantee, a forecast, or a gas fee estimate.
 
-## Release files
+## V1 release files
 
 | File | Contents |
 | --- | --- |
@@ -67,8 +94,10 @@ python verify.py
 python verify.py --solc /path/to/solc
 ```
 
-The first command verifies the files and page hashes, then exercises identity, abstention, recall and reset in the EVM. The second also rebuilds the Solidity programs with **solc 0.8.30+commit.73712a01**, Cancun, via IR, optimizer enabled with one run and `metadata.appendCBOR` disabled. It compares creation bytecode, runtime hashes and ABI against the manifest. Neither command retrains the model.
+The first command checks both releases' files and page hashes, then exercises their public functions in the EVM. The second also rebuilds the Solidity programs with **solc 0.8.30+commit.73712a01**, Cancun, via IR, optimizer enabled with one run and `metadata.appendCBOR` disabled. It compares creation bytecode, runtime hashes and ABI against each manifest. Neither command retrains the models.
 
-`constructorSha` identifies this release. It is SHA-256 over the binary SHA-256 digests of the deployment and preview programs, the one-byte router page count and the ordered binary SHA-256 digests of every STOP-prefixed page. Compare this fingerprint against a trusted release before using a deployment. These checks are not a security audit.
+The Language build uses the original source-unit names `v2/language/` for [Language contracts](language/contracts) and `model/contracts/` for the [shared V1 sources](contracts). The verifier supplies these names to the compiler. For other Solidity tools, [remappings.txt](remappings.txt) resolves the shared imports.
+
+`constructorSha` identifies V1. It is SHA-256 over the binary SHA-256 digests of the deployment and preview programs, the one-byte router page count and the ordered binary SHA-256 digests of every STOP-prefixed page. Compare this fingerprint against a trusted release before using a deployment. These checks are not a security audit.
 
 [MIT license](LICENSE)

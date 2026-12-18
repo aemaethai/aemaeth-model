@@ -1,10 +1,32 @@
-"""Verify Aemaeth's release offline. Pass --solc to reproduce both creation programs."""
+"""Verify Aemaeth Language and V1 Soul offline. Pass --solc to rebuild the contracts."""
 import argparse
 from hashlib import sha256
 import json
 import subprocess
+from tempfile import TemporaryFile
 
-from run import MODEL, local_model
+from language import LANGUAGE, Language
+from run import MODEL
+
+
+def compile_sources(compiler, sources, outputs):
+    settings = {
+        "viaIR": True, "optimizer": {"enabled": True, "runs": 1}, "evmVersion": "cancun",
+        "metadata": {"appendCBOR": False}, "outputSelection": outputs,
+    }
+    spec = {"language": "Solidity", "sources": sources, "settings": settings}
+    # solcjs can truncate large outputs on a pipe and may prefix a diagnostic.
+    with TemporaryFile("w+") as source, TemporaryFile("w+") as result:
+        json.dump(spec, source)
+        source.seek(0)
+        subprocess.run([compiler, "--standard-json"], stdin=source, stdout=result, check=True)
+        result.seek(0)
+        raw = result.read()
+    build = json.loads(raw[raw.index("{"):])
+    errors = [e["formattedMessage"] for e in build.get("errors", []) if e["severity"] == "error"]
+    if errors:
+        raise ValueError("\n".join(errors))
+    return build["contracts"]
 
 
 def verify_sources(release, compiler):
@@ -19,21 +41,11 @@ def verify_sources(release, compiler):
         return
 
     path = "contracts/Student.sol"
-    settings = {
-        "viaIR": True, "optimizer": {"enabled": True, "runs": 1}, "evmVersion": "cancun",
-        "metadata": {"appendCBOR": False},
-        "outputSelection": {path: {
-            "AemaethStudent": ["abi", "metadata", "evm.bytecode.object", "evm.deployedBytecode.object",
-                               "evm.methodIdentifiers"],
-            "StudentPreview": ["evm.bytecode.object"], "Pulse": ["evm.deployedBytecode.object"]
-        }}
-    }
-    spec = {"language": "Solidity", "sources": sources, "settings": settings}
-    build = json.loads(subprocess.check_output([compiler, "--standard-json"], input=json.dumps(spec), text=True))
-    errors = [e["formattedMessage"] for e in build.get("errors", []) if e["severity"] == "error"]
-    if errors:
-        raise ValueError("\n".join(errors))
-    contracts = build["contracts"][path]
+    contracts = compile_sources(compiler, sources, {path: {
+        "AemaethStudent": ["abi", "metadata", "evm.bytecode.object", "evm.deployedBytecode.object",
+                           "evm.methodIdentifiers"],
+        "StudentPreview": ["evm.bytecode.object"], "Pulse": ["evm.deployedBytecode.object"]
+    }})[path]
     entry = contracts["AemaethStudent"]
     runtime = bytes.fromhex(entry["evm"]["deployedBytecode"]["object"])
     engine = bytes.fromhex(contracts["Pulse"]["evm"]["deployedBytecode"]["object"])
@@ -48,7 +60,64 @@ def verify_sources(release, compiler):
         raise ValueError("Entry runtime differs")
     if len(engine) != release["engine"]["bytes"] or sha256(engine).hexdigest() != release["engine"]["sha256"]:
         raise ValueError("Neural engine differs")
-    print("Solidity build matches the release.")
+    print("V1 Solidity build matches the release.")
+
+
+def verify_language_sources(release, compiler):
+    # Preserve the source-unit names used to build the deployed programs.
+    sources = {}
+    for unit, digest in release["sourceSha256"].items():
+        directory = LANGUAGE if unit.startswith("v2/language/") else MODEL
+        data = (directory / "contracts" / unit.split("/")[-1]).read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"Checksum mismatch: {unit}")
+        sources[unit] = {"content": data.decode()}
+    if not compiler:
+        return
+
+    programs = (("Language", "AemaethLanguage", "deployment.bin"),
+                ("Deductions", "Deductions", "deductions.bin"),
+                ("Experts", "Experts", "experts-deployment.bin"))
+    outputs = {f"v2/language/{name}.sol": {contract: ["evm.bytecode.object"]}
+               for name, contract, _ in programs}
+    entry = "v2/language/Language.sol"
+    outputs[entry]["AemaethLanguage"] += [
+        "abi", "metadata", "evm.methodIdentifiers", "evm.deployedBytecode.object",
+        "evm.deployedBytecode.immutableReferences",
+    ]
+    contracts = compile_sources(compiler, sources, outputs)
+    for name, contract, filename in programs:
+        evm = contracts[f"v2/language/{name}.sol"][contract]["evm"]
+        if sha256(bytes.fromhex(evm["bytecode"]["object"])).hexdigest() != release["sha256"][filename]:
+            raise ValueError(f"Compiled {filename} differs")
+    language = contracts[entry]["AemaethLanguage"]
+    if json.loads(language["metadata"])["compiler"]["version"] != release["compiler"]:
+        raise ValueError("Expected solc " + release["compiler"])
+    if language["abi"] != release["abi"] or language["evm"]["methodIdentifiers"] != release["selectors"]:
+        raise ValueError("Language ABI differs")
+    runtime = language["evm"]["deployedBytecode"]
+    if (sha256(bytes.fromhex(runtime["object"])).hexdigest() != release["runtimeSha256"]
+            or runtime["immutableReferences"] != release["immutables"]):
+        raise ValueError("Language runtime differs")
+    print("Language Solidity build matches the release.")
+
+
+def verify_language(model):
+    question = "What is gravity?"
+    answer, _ = model.chat(question)
+    if "masses" not in answer or model.prompt(question) != answer:
+        raise ValueError("Fresh chat and prompt must both explain gravity")
+    _, context = model.chat("Call me Mira")
+    _, context = model.chat(question, context)
+    name, context = model.chat("What's my name?", context)
+    if "Mira" not in name or "Mira" in model.prompt("What's my name?"):
+        raise ValueError("Chat lost the name or a fresh prompt inherited it")
+    _, context = model.chat("Forget everything", context)
+    if context or model.prompt("1 / 7 + 2 / 7") != "3/7":
+        raise ValueError("Language reset or arithmetic failed")
+    if model.complete("Once upon a time") != ", there was a little girl named Lily.":
+        raise ValueError("Unexpected greedy continuation")
+    print(f"Language: {len(model.pages)} pages; prompt, chat, memory, reset, arithmetic and completion passed.")
 
 
 def verify_chat(model):
@@ -74,8 +143,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--solc", help="Path to the Solidity 0.8.30 compiler")
     args = parser.parse_args()
-    model = local_model()
-    verify_sources(model.release, args.solc)
-    verify_chat(model)
-    print(f"{len(model.pages)} pages + entry; {model.deploy_gas:,} local deployment gas.")
-    print("Release SHA-256:", model.release["constructorSha"])
+    model = Language()
+    verify_sources(model.voice.release, args.solc)
+    verify_chat(model.voice)
+    print("V1 release SHA-256:", model.voice.release["constructorSha"])
+    verify_language_sources(model.release, args.solc)
+    verify_language(model)
+    print("Language manifest SHA-256:", sha256((LANGUAGE / "release.json").read_bytes()).hexdigest())
