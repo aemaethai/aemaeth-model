@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
+import {catalogue} from "./large/Atlas.sol";
+import {TurnPolicy} from "./large/TurnPolicy.sol";
 
 // Both decoders address aligned 32-byte rows, 767 per immutable page.
 function read(bytes memory links, uint256 row) view returns (uint256 value) {
@@ -33,10 +35,12 @@ function paired(uint256 context) pure returns (bool) {
 contract Imagination {
     address private immutable directory;
     uint256 private immutable base;
+    uint256 private immutable policy;
 
     constructor(address pages, uint256 offset) {
         directory = pages;
         base = offset;
+        policy = offset + (read(catalogue(pages), offset) >> 224);
     }
 
     struct Prompt {
@@ -402,23 +406,23 @@ contract Imagination {
     function compose(bytes calldata input, uint256 context) external view returns (string memory, uint256, uint256) {
         if (input.length > 256) return ('', 0, 0);
         Scene memory s;
-        s.links = directory.code;
+        s.links = catalogue(directory);
         uint256 header = read(s.links, base);
         Prompt memory p = scan(s.links, input, header);
         uint256 turn = uint8(context);
         bool previous = writing(context);
         s.seed = uint256(keccak256(abi.encode(input, previous ? context & 65535 : 0)));
-        if (p.count == 0 || p.flags & 1024 != 0) return ('', 0, 0);
+        if (p.count == 0 || p.flags & 1024 != 0) return ('', TurnPolicy.predict(s.links, policy, input, context), 0);
         uint256 command = lookup(s.links, p.phrase ^ 0x89751a99);
         if (uint16(command >> 192) == 65535) {
-            uint256 mode = uint8(command >> 128);
+            uint256 mode = uint16(command >> 128);
             if (mode != 0 || !previous) return ('', mode, 0);
             s.style = 1 + ((context >> 253) & 3);
             recall(s, header, context, true);
             if (s.second.name.length == 0) s.variation = turn - 89;
         } else {
             s.style = genre(p);
-            if (s.style == 0) return ('', 0, 0);
+            if (s.style == 0) return ('', TurnPolicy.predict(s.links, policy, input, context), 0);
             attend(s, p, input, header);
             if (s.first.name.length == 0) {
                 if (previous) recall(s, header, context, false);

@@ -67,8 +67,11 @@ def verify_language_sources(release, compiler):
     # Preserve the source-unit names used to build the deployed programs.
     sources = {}
     for unit, digest in release["sourceSha256"].items():
-        directory = LANGUAGE if unit.startswith("v2/language/") else MODEL
-        data = (directory / "contracts" / unit.split("/")[-1]).read_bytes()
+        if unit.startswith("v2/language/"):
+            path = LANGUAGE / "contracts" / unit.removeprefix("v2/language/")
+        else:
+            path = MODEL / unit.removeprefix("model/")
+        data = path.read_bytes()
         if sha256(data).hexdigest() != digest:
             raise ValueError(f"Checksum mismatch: {unit}")
         sources[unit] = {"content": data.decode()}
@@ -77,7 +80,13 @@ def verify_language_sources(release, compiler):
 
     programs = (("Language", "AemaethLanguage", "deployment.bin"),
                 ("Deductions", "Deductions", "deductions.bin"),
-                ("Experts", "Experts", "experts-deployment.bin"))
+                ("large/LiveExperts", "LiveExperts", "experts-deployment.bin"),
+                ("large/Journal", "Journal", "journal.bin"),
+                ("large/Rerank", "Rerank", "rerank-deployment.bin"),
+                ("large/OpenTalk", "OpenTalk", "open-talk.bin"),
+                ("large/Composer", "Composer", "composer.bin"),
+                ("large/Weave", "Weave", "weave.bin"),
+                ("large/Loom", "Loom", "loom.bin"))
     outputs = {f"v2/language/{name}.sol": {contract: ["evm.bytecode.object"]}
                for name, contract, _ in programs}
     entry = "v2/language/Language.sol"
@@ -107,17 +116,27 @@ def verify_language(model):
     answer, _ = model.chat(question)
     if "masses" not in answer or model.prompt(question) != answer:
         raise ValueError("Fresh chat and prompt must both explain gravity")
-    _, context = model.chat("Call me Mira")
-    _, context = model.chat(question, context)
-    name, context = model.chat("What's my name?", context)
-    if "Mira" not in name or "Mira" in model.prompt("What's my name?"):
-        raise ValueError("Chat lost the name or a fresh prompt inherited it")
-    _, context = model.chat("Forget everything", context)
-    if context or model.prompt("1 / 7 + 2 / 7") != "3/7":
-        raise ValueError("Language reset or arithmetic failed")
+    for initial in (0, b""):
+        _, context = model.chat("Call me Mira", initial)
+        block, context = model.chat("What is the current block number?", context)
+        if "11155111" not in block or "block number is 1." not in block:
+            raise ValueError("Language did not read the local chain and block")
+        name, context = model.chat("What's my name?", context)
+        if "Mira" not in name or "Mira" in model.prompt("What's my name?"):
+            raise ValueError("Chat lost the name or a fresh prompt inherited it")
+        _, context = model.chat("Forget everything", context)
+        if context != initial:
+            raise ValueError("Conversation reset failed")
+    _, journal = model.chat("I just put some new strings on an old acoustic guitar that I found.", b"")
+    idea, journal = model.chat("Any ideas?", journal)
+    reason, journal = model.chat("Why?", journal)
+    if "minor" not in idea or "finger" not in reason or not 0 < len(journal) <= model.release["contextBytes"]:
+        raise ValueError("Journal lost the guitar conversation")
+    if model.prompt("1 / 7 + 2 / 7") != "3/7":
+        raise ValueError("Language arithmetic failed")
     if model.complete("Once upon a time") != ", there was a little girl named Lily.":
         raise ValueError("Unexpected greedy continuation")
-    print(f"Language: {len(model.pages)} pages; prompt, chat, memory, reset, arithmetic and completion passed.")
+    print(f"Language: {len(model.pages)} stream pages; prompt, both chats, block, memory, reset, arithmetic and completion passed.")
 
 
 def verify_chat(model):

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {ModelPage} from "../../model/contracts/Pages.sol";
+import {Conversation} from "./large/Conversation.sol";
+import {catalogue} from "./large/Atlas.sol";
+import {Rerank} from "./large/Rerank.sol";
+import {discussing} from "./large/OpenTalk.sol";
+import {Journal} from "./large/Journal.sol";
 import {Profile} from "../../model/contracts/Profile.sol";
-import {Arithmetic} from "./Arithmetic.sol";
+import {LiveExperts} from "./large/LiveExperts.sol";
 import {Relations, comparing} from "./Relations.sol";
 import {Deductions, deducing} from "./Deductions.sol";
 import {Experts} from "./Experts.sol";
@@ -15,7 +19,32 @@ interface IVoice {
 
 /// A sparse language expert and a frozen conversation expert share a caller-owned profile.
 /// No storage writes, external services or caller-supplied text continuations.
-contract AemaethLanguage {
+contract AemaethLanguage is Conversation {
+    Journal private immutable journal;
+    Rerank private immutable reader;
+
+    function chat(string calldata message, bytes calldata context)
+        external view returns (string memory answer, bytes memory next)
+    {
+        if (bytes(message).length > 256) revert PromptTooLong();
+        if (context.length > 1024) revert Journal.InvalidMemory();
+        return journal.chat(message, context);
+    }
+
+    function study(uint256 topic, uint256 part) external view returns (string memory) {
+        if (msg.sender != address(journal) || topic >= 1174)
+            revert InvalidWeights();
+        bytes memory links = catalogue(directory);
+        if (topic >= 1024 && part <= 4) return decode(links, 12288 + 5 * (topic - 1024) + part);
+        if (topic == 1 && part < 24) return decode(links, 2560 + part);
+        if (topic == 0 && part >= 18432 && part < 23885)
+            return decode(links, part);
+        if (topic < 2 || part > 3) revert InvalidWeights();
+        uint256 record = plan(links, PLAN, topic);
+        if (record == 0 || (part != 0 && record >> 31 == 0)) return "";
+        return decode(links, part == 0 ? topic * 2 : 8192 + 3 * topic + part - 1);
+    }
+
     IVoice public immutable voice;
     address public immutable directory;
     Imagination private immutable imagination;
@@ -27,29 +56,36 @@ contract AemaethLanguage {
 
     // Offsets in 32-byte words. Each shard holds 767 aligned words after STOP.
     uint256 private constant FINE = 64;
-    uint256 private constant ROWS = FINE + 4096;
-    uint256 private constant PRIOR = ROWS + 49152;
-    uint256 private constant WORDS = PRIOR + 4096 + 32768;
-    uint256 private constant LEXICON = WORDS + 8192;
-    uint256 private constant CREATIVE = LEXICON + 1024;
+    uint256 private constant ROWS = FINE + 8192;
+    uint256 private constant PRIOR = ROWS + 616960;
+    uint256 private constant WORDS = PRIOR + 8192 + 262144;
+    uint256 private constant LEXICON = WORDS + 16384;
+    uint256 private constant PLAN = LEXICON + 2048;
+    uint256 private constant CREATIVE = PLAN + 128;
     uint256 private constant MIX = 0x9e3779b97f4a7c15;
     uint256 private constant MASK = type(uint64).max;
 
-    constructor(IVoice conversation, Deductions logic, Experts semantic, bytes memory links) {
+    constructor(IVoice conversation, Deductions logic, Experts semantic, address pages, Journal history, Rerank resolver) {
+        if (address(history).code.length == 0 || address(resolver).code.length == 0) revert InvalidWeights();
+        journal = history;
+        reader = resolver;
+        bytes memory links = catalogue(pages);
         if (address(conversation).code.length == 0 || address(logic).code.length == 0 ||
             address(semantic).code.length == 0 || links.length == 0) revert InvalidWeights();
         deductions = logic;
         experts = semantic;
-        uint256 cues = uint8(links[0]);
-        if (cues == 0 || links.length < 1 + 20 * (cues + 1 + CREATIVE / 767)) revert InvalidWeights();
-        directory = address(new ModelPage(links));
-        uint256 extra = read(directory.code, CREATIVE) >> 224;
-        uint256 total = CREATIVE + extra;
+        uint256 cues = uint8(links[1]);
+        if (cues == 0 || links.length < 2 + 20 * (cues + 1 + CREATIVE / 767)) revert InvalidWeights();
+        directory = pages;
+        uint256 extra = read(catalogue(directory), CREATIVE) >> 224;
+        uint256 policy = read(catalogue(directory), CREATIVE + extra);
+        if (policy < 799 || policy > 65535) revert InvalidWeights();
+        uint256 total = CREATIVE + extra + policy;
         uint256 count = cues + (total + 766) / 767;
-        if (extra < INDEX + 257 || extra > 65535 || links.length != 1 + 20 * count) revert InvalidWeights();
+        if (extra < INDEX + 257 || extra > 65535 || links.length != 2 + 20 * count) revert InvalidWeights();
         for (uint256 i; i < count; ++i) {
             address page;
-            assembly ("memory-safe") { page := mload(add(add(links, 21), mul(i, 20))) }
+            assembly ("memory-safe") { page := mload(add(add(links, 22), mul(i, 20))) }
             uint256 size = page.code.length;
             if (i < cues) {
                 if (size < 2 || (i + 1 < cues && size != 24576)) revert InvalidWeights();
@@ -128,7 +164,8 @@ contract AemaethLanguage {
                 mstore(scores, add(or(mload(scores), and(gate, 7)), and(gate, not(7))))
                 // An opening greeting is a discourse cue, not a subject.
                 // Keep its voice odds but not its votes for e.g. translation.
-                if eq(single, 2) {
+                let heading := eq(single, 3)
+                if gt(single, 1) {
                     if and(gate, 4) { peak := 128 leave }
                     single := 1
                 }
@@ -142,6 +179,10 @@ contract AemaethLanguage {
                     if iszero(delta) { ptr := add(ptr, 8160) continue }
                     ptr := add(ptr, shl(5, delta))
                     let weight := and(item, 127)
+                    if and(iszero(iszero(and(common, item))), iszero(lt(ptr, open))) {
+                        if heading { weight := 127 }
+                        item := and(item, 127)
+                    }
                     if and(gt(weight, peak), iszero(lt(ptr, open))) { peak := weight }
                     let score := add(weight, shl(24, single))
                     mstore(ptr, add(mload(ptr), add(score, shl(33, and(item, 128)))))
@@ -208,7 +249,7 @@ contract AemaethLanguage {
             }
             // The prefix lists topics observed after this one. A prior can't
             // introduce an answer without independent lexical evidence.
-            function reinforce(scores) {
+            function reinforce(scores, chapter) {
                 let end := mload(sub(scores, 96))
                 for { let p := mload(sub(scores, 224)) } lt(p, end) { p := add(p, 2) } {
                     let slot := add(scores, shl(5, shr(240, mload(p))))
@@ -216,6 +257,7 @@ contract AemaethLanguage {
                     if lt(and(v, 0xffffff), 36) { continue }
                     let extra := shr(67, v)
                     if gt(extra, 20) { extra := 20 }
+                    if chapter { extra := shr(64, v) if gt(extra, 80) { extra := 80 } }
                     mstore(slot, add(v, add(20, extra)))
                 }
             }
@@ -294,6 +336,10 @@ contract AemaethLanguage {
             let strongest := 0
             let other := 0
             let end := add(message.offset, message.length)
+            for {} gt(end, message.offset) { end := sub(end, 1) } {
+                let c := byte(0, calldataload(sub(end, 1)))
+                if or(lt(sub(or(c, 32), 97), 26), lt(sub(c, 48), 10)) { break }
+            }
             for { let p := message.offset } lt(p, end) {} {
                 let h := 2166136261
                 let start := p
@@ -307,7 +353,9 @@ contract AemaethLanguage {
                     words := add(words, 1)
                     if lt(words, 19) { mstore(add(keys, shl(5, words)), h) }
                     if mload(sub(scores, 128)) { attend(scores, h) }
-                    let signal := vote(scores, index, h, add(1, eq(words, 1)))
+                    let single := add(1, eq(words, 1))
+                    if and(eq(words, 1), eq(end, p)) { single := 3 }
+                    let signal := vote(scores, index, h, single)
                     let size := sub(p, start)
                     // The verifier, not the question ranker, decides which
                     // words after a numeric request are grammatical filler.
@@ -356,7 +404,7 @@ contract AemaethLanguage {
             let panel := 0
             let bounded := and(mload(scores), 1)
             if mload(sub(scores, 128)) {
-                if and(mload(sub(scores, 192)), 2) { reinforce(scores) }
+                if and(mload(sub(scores, 192)), 2) { reinforce(scores, and(iszero(lt(previous, 394)), lt(previous, 826))) }
             }
             for { let i := 1 } lt(i, count) { i := add(i, 1) } {
                 let v := mload(add(scores, shl(5, i)))
@@ -453,6 +501,7 @@ contract AemaethLanguage {
                         }
                     }
                 }
+                if and(iszero(grounded), gt(clues, 2)) { request := 0 }
                 if request { partial := 0 enough := 1 }
                 // Knowing that this is a question is not evidence of its
                 // subject. With at most half the clues explained, require
@@ -467,6 +516,13 @@ contract AemaethLanguage {
                 }
                 // Keep competing fiction as evidence of ambiguity, but
                 // never offer it as a fact or a confirmable suggestion.
+                if and(eq(hits, 1), and(gt(clues, 1), gt(shr(48, other), 31))) {
+                    let prior := shr(64, mload(add(scores, shl(5, first))))
+                    if iszero(or(gt(best, 127), prior)) {
+                        if iszero(and(support(scores, index, strongest, first, 0),
+                                      support(scores, index, other, first, 0))) { partial := 1 }
+                    }
+                }
                 if literary(index, first) { partial := 1 }
                 if or(partial, or(iszero(enough), or(lt(best, 42), lt(gap, 2)))) { winner := 0 }
                 // A named location after a greeting is often a check-in.
@@ -481,8 +537,10 @@ contract AemaethLanguage {
                     if and(social, and(lt(best, 128), lt(gap, 24))) { winner := 0 }
                 }
             }
-            if mload(sub(scores, 128)) {
-                if eq(mload(sub(scores, 192)), 3) {
+            switch winner
+            case 1 { followLimit := count }
+            default {
+                if and(gt(mload(sub(scores, 128)), 0), eq(mload(sub(scores, 192)), 3)) {
                     let subject := continuation(scores, count)
                     if subject { winner := subject handoff := 3 }
                 }
@@ -533,6 +591,12 @@ contract AemaethLanguage {
                 handoff = Handoff.VoiceFirst;
             }
         }
+        // The second reader can only replace eligible lessons;
+        // preserve scoped abstentions, linked turns and numerical evidence checks.
+        if (review == 0 && greeting == 0 && handoff != Handoff.Resolved) {
+            uint256 alternative = reader.pick(message, winner, previous);
+            if (alternative != 0 && (winner != 0 || hint != 1)) return (alternative, followLimit, Handoff.Resolved, 0, 0);
+        }
         if (review != 0) {
             if (winner > 1 && !experts.accepts(keys, review | winner)) winner = 0;
             if (winner == 0) hint = uint256(uint8(review >> 56)) << 48;
@@ -542,10 +606,12 @@ contract AemaethLanguage {
     // Exact variable-order suffix guards: a bucket collision can only trigger
     // backoff. The unigram rows have their own space and cannot be evicted.
     function distribution(bytes memory links, uint256 history) private view returns (uint256) {
-        for (uint256 bits = 52; bits > 0; bits -= 13) {
+        for (uint256 bits = 56; bits > 0; bits -= 14) {
+            if (bits == 56 && ((history >> 42) & 16383) < 2) continue;
             uint256 key = (1 << bits) | (history & ((1 << bits) - 1));
-            uint256 row = bits == 13 ? (key & 8191) >> 1 : 4096 + ((key * MIX & MASK) >> 49);
+            uint256 row = bits == 14 ? (key & 16383) >> 1 : 8192 + ((key * MIX & MASK) >> 46);
             uint256 pair = read(links, PRIOR + row);
+            key = uint56(key);
             if (pair >> 200 == key) return pair >> 128;
             if (uint128(pair) >> 72 == key) return uint128(pair);
         }
@@ -556,7 +622,7 @@ contract AemaethLanguage {
         uint256 group = id & 127;
         uint256 hi = read(links, group >> 1);
         if (group & 1 == 0) hi >>= 128;
-        uint256 lo = read(links, FINE + group * 32 + (id >> 8));
+        uint256 lo = read(links, FINE + group * 64 + (id >> 8));
         if (id & 128 == 0) lo >>= 128;
         return (hi << 128) | uint128(lo);
     }
@@ -565,13 +631,13 @@ contract AemaethLanguage {
         private view returns (uint256)
     {
         uint256 x;
-        if (k < 4) x = history & ((1 << (13 * (k+1))) - 1);
-        else if (k == 4) x = (history & 8191) | ((state >> 32) << 13);
+        if (k < 4) x = history & ((1 << (14 * (k+1))) - 1);
+        else if (k == 4) x = (history & 16383) | ((state >> 32) << 14);
         else x = state;
         x ^= (label * 0xd6e8feb86659fd93 + k * 0xa0761d6478bd642f) & MASK;
         x = ((x ^ (x >> 30)) * 0xbf58476d1ce4e5b9) & MASK;
         x = ((x ^ (x >> 27)) * 0x94d049bb133111eb) & MASK;
-        return read(links, ROWS + (((x ^ (x >> 31)) * 49152) >> 64));
+        return read(links, ROWS + (((x ^ (x >> 31)) * 616960) >> 64));
     }
 
     function majority(uint256 a, uint256 b, uint256 c) private pure returns (uint256) {
@@ -623,7 +689,7 @@ contract AemaethLanguage {
         }
     }
 
-    function decode(bytes memory links, uint256 label) private view returns (string memory) {
+    function decode(bytes memory links, uint256 label) internal view override returns (string memory) {
         bytes memory output = new bytes(80 * 32 + 32);
         uint256 n;
         uint256 history;
@@ -631,12 +697,12 @@ contract AemaethLanguage {
         for (uint256 i; i < 80; ++i) {
             uint256 z = hidden(links, label, history, state);
             uint256 group = closest(links, 0, 128, z >> 128);
-            uint256 id = group + 128 * closest(links, FINE + group * 32, 64, uint128(z));
+            uint256 id = group + 128 * closest(links, FINE + group * 64, 128, uint128(z));
             if (id == 0) break;
             uint256 word = read(links, WORDS + id);
             assembly ("memory-safe") { mstore(add(add(output, 32), n), shl(8, word)) }
             n += word >> 248;
-            history = ((history << 13) | id) & MASK;
+            history = ((history << 14) | id) & MASK;
             state = ((state ^ id) * MIX) & MASK;
         }
         // Training prepends a synthetic word boundary, never part of the reply.
@@ -650,8 +716,10 @@ contract AemaethLanguage {
     // Keep the name slot and dialogue cue compatible with the deployed voice.
     // The introductory words come from the same trained decoder as the lessons.
     function introduce(bytes memory links, bytes memory name) private view returns (string memory) {
-        if (name.length == 0) return decode(links, 0);
-        return string.concat(decode(links, 1), ' ', string(name), '.');
+        string memory intro = name.length == 0 ? decode(links, 0) :
+            string.concat(decode(links, 1), ' ', string(name), '.');
+        return string.concat(intro, ' ', LiveExperts(address(experts)).identity(),
+            name.length == 0 ? ' What should I call you?' : '');
     }
 
     // Empty text is a private handoff between experts. Only visible text or
@@ -661,8 +729,7 @@ contract AemaethLanguage {
         uint256 hint;
         (answer, next, hint) = respond(message, context);
         if (!spoken(answer)) {
-            answer = experts.clarify(bytes(message), hint);
-            next = (next & ~uint256(65535)) | PENDING | lesson(uint16(hint));
+            return journal.clarify(experts, bytes(message), hint, next);
         }
     }
 
@@ -694,8 +761,34 @@ contract AemaethLanguage {
             rules = !rules;
         }
         if (held) original = context;
-        answer = Arithmetic.solve(bytes(message));
-        if (bytes(answer).length != 0) return (answer, Profile.encode(Profile.decode(context)), 0);
+        LiveExperts.Subject subject;
+        (answer, subject) = LiveExperts(address(experts)).observe(bytes(message));
+        if (subject == LiveExperts.Subject.ClockSource) {
+            next = Profile.encode(Profile.decode(context)) | lesson(834);
+            return (decode(catalogue(directory), 1668), next, 0);
+        }
+        if (bytes(answer).length != 0) {
+            next = Profile.encode(Profile.decode(context));
+            if (subject == LiveExperts.Subject.Network) next |= lesson(363);
+            if (subject == LiveExperts.Subject.Price) next |= lesson(367);
+            if (subject == LiveExperts.Subject.Block) next |= lesson(965);
+            if (subject == LiveExperts.Subject.Clock) next |= lesson(834);
+            if (subject == LiveExperts.Subject.Fee) next |= lesson(973);
+            if (subject == LiveExperts.Subject.Balance) next |= lesson(835);
+            if (subject == LiveExperts.Subject.Address) next |= lesson(836);
+            return (answer, next, 0);
+        }
+
+        // A comparison binds two subjects instead of picking a single
+        // winner. Solvers and live observations always have first refusal.
+        uint256 tag;
+        (answer, tag) = journal.select(bytes(message), context);
+        if (tag != 0) return (answer, Profile.encode(Profile.decode(context)) | tag, 0);
+        uint256 thread = context;
+        if (context & 0x2080 == 0x2080) {
+            context = Profile.encode(Profile.decode(context));
+            original = context;
+        }
 
         // A creative turn owns the same temporary fields as a history cue.
         // Consume them before any handoff, including a switch to a fact.
@@ -703,21 +796,52 @@ contract AemaethLanguage {
         uint256 example;
         (answer, cue, example) = imagination.compose(bytes(message), original);
         if (writing(cue)) {
-            if (example != 0) answer = decode(directory.code, example * 2);
+            if (example != 0) answer = decode(catalogue(directory), example * 2);
             return (answer, Profile.encode(Profile.decode(context)) | cue, 0);
+        }
+        (uint256 skip, uint256 end, uint256 mode) = journal.frame(bytes(message));
+        // Explicit writing, identity, profile declarations and named lesson
+        // requests own their turns. An active discussion gets first choice
+        // of generic follow-ups such as "why?" or "what about you?".
+        bool talking = discussing(thread);
+        if (mode == 0 && talking && (cue == 0 || cue >= ACK && cue != 4095)) {
+            (answer, tag) = journal.talk(bytes(message), thread, false);
+            if (tag != 0) return (answer, context | tag, 0);
+        }
+        bytes calldata subjectText = bytes(message)[skip:end];
+        bool named = mode == MORE || mode == EXAMPLE;
+        if (named && (cue == MORE || cue == EXAMPLE)) cue = 0;
+        if (cue == 4095) {
+            if (activeLesson(context)) context = Profile.encode(Profile.decode(context));
+            (answer, next) = voice.chat(message, context);
+            return (answer, next, 0);
+        }
+        if (cue >= SOCIAL) return converse(catalogue(directory), cue, context);
+        if (cue >= ACK) {
+            // A pending guess isn't a fact. Without a topic, invite the
+            // caller to choose one rather than guessing what "it" means.
+            if (activeLesson(context)) {
+                if (context & 0x1f1f >= 2) return resume(catalogue(directory), PLAN, cue, context);
+                if (cue < RECAP) return (decode(catalogue(directory), cue), context, 0);
+            }
+            if (cue >= RECAP) {
+                next = Profile.encode(Profile.decode(context)) | lesson(844);
+                return (decode(catalogue(directory), 1688), next, 0);
+            }
+            cue = 0;
         }
         if (cue != 0) {
             Profile.Facts memory facts = Profile.decode(context);
             next = Profile.encode(facts);
-            if (cue != 1) return (decode(directory.code, cue), next, 0);
-            return (introduce(directory.code, facts.name), next | (facts.name.length == 0 ? IDENTITY : FAMILIAR), 0);
+            if (cue != 1) return (decode(catalogue(directory), cue), next, 0);
+            return (introduce(catalogue(directory), facts.name), next | (facts.name.length == 0 ? IDENTITY : FAMILIAR), 0);
         }
         if (writing(context)) context = Profile.encode(Profile.decode(context));
 
-        bytes memory links = directory.code;
+        bytes memory links = catalogue(directory);
         // 96..127 identify a lesson. A suggestion (bit 13) is not history:
         // confirm it once or discard it. Bit 14 marks a consumed detail.
-        bool ours = uint8(context) >= 96 && uint8(context) < 128;
+        bool ours = uint8(context) >= 96;
         uint256 previous = ours ? ((context >> 8) & 31) * 32 + (context & 31) : 0;
         if (ours && context & PENDING != 0) {
             if (previous > 1) {
@@ -731,14 +855,36 @@ contract AemaethLanguage {
             previous = 0;
         }
         (uint256 topic, uint256 limit, Handoff handoff, uint256 greeting, uint256 hint) =
-            route(links, bytes(message), previous);
+            route(links, subjectText, named ? 0 : previous);
+        if (mode == 0 && !talking && cue == 0 && (handoff != Handoff.Resolved || previous == 0)) {
+            (answer, tag) = journal.talk(bytes(message), thread, topic > 1);
+            if (tag != 0) return (answer, Profile.encode(Profile.decode(context)) | tag, 0);
+        }
+        if (named && topic > 1 && topic == previous) return resume(links, PLAN, mode, context);
+        // Clarifications quote spans in the original, untrimmed prompt.
+        if (uint16(hint >> 16) != 0) hint += skip << 24;
+        if (uint16(hint >> 32) != 0) hint += skip << 40;
+        if (topic == 1 && previous >= 2 && previous < limit && context & 0x4000 != 0)
+            return resume(links, PLAN, NEXT, context);
         bool follow = topic == 1;
         if (follow) topic = previous >= 2 && previous < limit && context & 0x4000 == 0 ? previous : 0;
-        if (ours) context &= ~uint256(65535);
+        if (ours) context &= (type(uint256).max >> 3) & ~uint256(65535);
         // Overlapping chain topics only fill gaps in V1. This preserves the
         // live price tool, the personal profile and social uses of ETH words.
-        if (handoff != Handoff.Resolved && (topic == 0 || topic >= limit || handoff != Handoff.None)) {
-            (answer, next) = voice.chat(message, context);
+        bool recall = topic == 839 && !follow;
+        bool learned = topic >= 358 && topic < 394 && !follow;
+        if (handoff != Handoff.Resolved &&
+            (recall || topic == 0 || topic >= limit || handoff != Handoff.None)) {
+            // The older decoder can spend over 11.6M gas on one long
+            // reply, before the nested call reserves. If it cannot fit,
+            // keep profile handling and clarify instead of starting it.
+            if (learned || gasleft() < 12_300_000) (answer, next) = journal.workshop(message, context);
+            else (answer, next) = voice.chat(message, context);
+            if (uint8(next) == 83) {
+                uint256 info = read(links, PLAN) >> 192;
+                answer = LiveExperts(address(experts)).size(uint32(info >> 32), uint16(info >> 16), uint16(info));
+                return (answer, Profile.encode(Profile.decode(next)) | lesson(360), 0);
+            }
             // V1 also recognizes indirect introductions and personal phrasing.
             if (uint8(next) == IDENTITY || uint8(next) == FAMILIAR)
                 return (introduce(links, Profile.decode(next).name), next, 0);
@@ -748,16 +894,20 @@ contract AemaethLanguage {
                 return (answer, next, hint);
             }
             // Only a strong, well-grounded lesson may override an explicit abstention.
-            if (spoken(answer) && (topic >= limit || handoff != Handoff.AcceptUnlessAbstained ||
-                uint8(next) != VOICE_ABSTAIN)) return (answer, next, 0);
+            if (spoken(answer)) {
+                bool preferVoice = topic >= limit || handoff != Handoff.AcceptUnlessAbstained ||
+                    uint8(next) != VOICE_ABSTAIN;
+                // V1's generic listening response cannot answer a named lesson.
+                if (next == 0 || (!learned && preferVoice && !(named && uint8(next) == 32)))
+                    return (answer, next, 0);
+            }
         } else Profile.decode(context);
         next = (context & ~uint256(65535)) & (type(uint256).max >> 3);
-        next |= lesson(topic);
-        if (follow) next |= 0x4000;
-        answer = decode(links, topic * 2 + (follow ? 1 : 0));
+        if (mode == EXAMPLE) return resume(links, PLAN, mode, next | lesson(topic));
+        return discuss(links, PLAN, topic, next, follow, mode == DEPTH);
     }
 
-    function lesson(uint256 topic) private pure returns (uint256) {
+    function lesson(uint256 topic) internal pure override returns (uint256) {
         return ((topic >> 5) << 8) | 96 | (topic & 31);
     }
 
@@ -769,7 +919,7 @@ contract AemaethLanguage {
         uint256 length = end - start;
         if (length > 31) return 1;
         uint256 h = 2166136261;
-        for (uint256 i = start; i < end; ++i) h = ((h ^ uint8(input[i])) * 16777619) & 16383;
+        for (uint256 i = start; i < end; ++i) h = ((h ^ uint8(input[i])) * 16777619) & 32767;
         uint256 word;
         assembly ("memory-safe") {
             word := or(shl(248, length), shr(8, and(mload(add(add(input, 32), start)), shl(sub(256, shl(3, length)), not(0)))))
@@ -778,7 +928,7 @@ contract AemaethLanguage {
             uint256 token = uint16(read(links, LEXICON + (h >> 4)) >> (16 * (15 - (h & 15))));
             if (token == 0) return 1;
             if (read(links, WORDS + token) == word) return token;
-            h = (h + 1) & 16383;
+            h = (h + 1) & 32767;
         }
     }
 
@@ -792,7 +942,7 @@ contract AemaethLanguage {
     function complete(string calldata prefix, uint256 seed) external view returns (string memory) {
         if (bytes(prefix).length > 256) revert PromptTooLong();
         bytes memory input = bytes.concat(" ", bytes(prefix));
-        bytes memory links = directory.code;
+        bytes memory links = catalogue(directory);
         uint256 history;
         for (uint256 i; i < input.length && bytes(prefix).length > 0;) {
             uint256 start = i;
@@ -802,7 +952,7 @@ contract AemaethLanguage {
                     while (i < input.length && lexical(uint8(input[i]))) ++i;
                 } else ++i;
             }
-            history = ((history << 13) | piece(links, input, start, i)) & MASK;
+            history = ((history << 14) | piece(links, input, start, i)) & MASK;
         }
         bytes memory result = new bytes(40 * 32);
         uint256 size;
@@ -820,7 +970,7 @@ contract AemaethLanguage {
             uint256 w = read(links, WORDS + token);
             assembly ("memory-safe") { mstore(add(add(result, 32), size), shl(8, w)) }
             size += w >> 248;
-            history = ((history << 13) | token) & MASK;
+            history = ((history << 14) | token) & MASK;
             if (result[size-1] == '.' || result[size-1] == '!' || result[size-1] == '?') break;
         }
         assembly ("memory-safe") { mstore(result, size) }

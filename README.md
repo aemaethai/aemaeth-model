@@ -6,17 +6,22 @@ This is the **inference release**: trained weights, tokenizer, router, Solidity 
 
 ## Try it on Sepolia
 
-**Aemaeth Language:** [`0x9B512752cA06a236456100b720809881962b67bc`](https://sepolia.etherscan.io/address/0x9B512752cA06a236456100b720809881962b67bc#code)
+**Aemaeth Language:** [`0xf087C63a19841532A62bE6A116cDc19C25Ee7b76`](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#code) · [Read Contract](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#readContract) · [Deployment at block 12,376,769](https://sepolia.etherscan.io/tx/0xdd6c3797de67d48fdc109bd882bfc8dd726953fef7e1f2d7b834a23ad9e8fea1)
 
 Ask a question with [Foundry](https://getfoundry.sh/cast/) or the [Language ABI](language/release.json). These are read-only calls on Ethereum Sepolia (chain ID 11155111). No wallet or ETH required.
 
 ```sh
 export ETH_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
-language=0x9B512752cA06a236456100b720809881962b67bc
-cast call "$language" 'prompt(string)(string)' 'What is gravity?'
+language=0xf087C63a19841532A62bE6A116cDc19C25Ee7b76
+cast call "$language" 'prompt(string)(string)' 'What block are we in and how much is ETH?'
+cast call "$language" 'chat(string,bytes)(string,bytes)' 'Call me Mira' 0x
 cast call "$language" 'chat(string,uint256)(string,uint256)' 'Call me Mira' 0
 cast call "$language" 'complete(string,uint256)(string)' 'Once upon a time' 0
 ```
+
+Language reads its chain ID, contract address and block number from the EVM. On Sepolia its ETH/USD quote comes from the [Chainlink test feed](https://sepolia.etherscan.io/address/0x694AA1769357215DE4FAC081bf1f309aDC325306), **not** the market value of test ETH. On mainnet the code selects the mainnet feed. It declines to quote when a price is unavailable, invalid or more than one hour old.
+
+The [previous Language release](https://github.com/aemaethai/aemaeth-model/tree/1216e1bf2d2acb12bc5cf40572ef747f20a17ff6) remains at [its original address](https://sepolia.etherscan.io/address/0x9B512752cA06a236456100b720809881962b67bc#code). Start a new chat when switching releases.
 
 **V1 Soul contract (Ethereum Sepolia testnet):** [`0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0`](https://sepolia.etherscan.io/address/0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0#readContract#F4)
 
@@ -35,21 +40,22 @@ python language.py --complete "Once upon a time" --seed 0
 python language.py
 ```
 
-In an interactive session, try `Call me Mira`, `What's my name?` and `Forget everything`. A blank line ends the session. The runner fixes the chain ID and block number for reproducibility. A block mentioned in a local reply is not a live network reading.
+The interactive session uses the 1 KiB journal. Try `Call me Mira`, `What's my name?` and `Forget everything`. Or try `I just put some new strings on an old acoustic guitar that I found.` followed by `Any ideas?`, `Why?` and `Another idea?`. A blank line ends the session. The local EVM uses Sepolia's chain ID at block 1 for reproducibility. Its block number and address are simulated and it has no live price feed.
 
 For V1 alone, run `python run.py "Do you dream?"` or `python run.py`. Both models have limited English vocabularies and can repeat themselves, misunderstand a question or get a fact wrong. V1 can abstain with an empty string; Language asks for clarification instead. Neither runner calls an external model. The website and training pipeline are not included.
 
 ## Language inference
 
-[`AemaethLanguage`](language/contracts/Language.sol) exposes three read-only text functions:
+[`AemaethLanguage`](language/contracts/Language.sol) supports these read-only calls:
 
 - `prompt(string message) → string answer` — one question with no prior context. Equivalent to taking just the answer from `chat(message, 0)`.
+- `chat(string message, bytes context) → (string answer, bytes next)` — start with empty bytes (`0x` on Etherscan or `b""` in Python) and return `next` unchanged on each turn. The journal holds up to 1,024 bytes and supports longer follow-ups.
 - `chat(string message, uint256 context) → (string answer, uint256 next)` — start at `0`, then pass `next` back unchanged with the next message. Use a bigint, not a JavaScript `Number`. Try “What is Ethereum?” then “When did it launch?”.
 - `complete(string prefix, uint256 seed) → string` — returns only the continuation. Seed zero chooses the most likely next token; other seeds sample reproducibly. The CLI prints the prefix and continuation together.
 
-Each input is limited to 256 UTF-8 bytes. The context can carry a few personal details, a topic, a short story or a small reasoning problem, not a full transcript. It is not stored on-chain or encrypted. Your RPC provider sees the text and context.
+Each message or prefix is limited to 256 UTF-8 bytes. Keep the same `chat` signature throughout a conversation. The caller holds the context; neither a transcript nor new weights are written to the contract. A public RPC provider sees the message and context, so don't send secrets. The `voice()` and `directory()` getters expose dependencies. `study` is reserved for the journal contract.
 
-The [runner](language.py) checks the V1 fingerprint and reconstructs 656 data pages from the [Language artifacts](language/artifacts). It deploys Deductions, Experts and the entry contract into the same local EVM as V1. The [manifest](language/release.json) records the ABI, source units, page order, dimensions and checksums. The Language programs and data occupy 16,150,771 deployed bytes in addition to V1.
+The [runner](language.py) checks the V1 fingerprint and reconstructs 2,143 ordered stream pages, the auxiliary data banks, directories and inference contracts from the [Language artifacts](language/artifacts). The [manifest](language/release.json) records the ABI, source units, page order, dimensions and checksums. Language occupies 66,987,217 deployed bytes across 2,754 contracts in addition to V1.
 
 The English decoder learned from [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories). Semantic training used Minish Lab's [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M), [blink-8M](https://huggingface.co/minishlab/blink-8M) and [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M). You don't need these datasets or teacher models to run inference.
 
