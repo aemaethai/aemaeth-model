@@ -1,109 +1,80 @@
-# Aemaeth · Language and V1 Soul
+# Aemaeth
 
-A small conversational language model that runs inside the Ethereum Virtual Machine. The EVM reads the prompt, selects a topic and generates a reply one token at a time. Python starts a local EVM and passes the input and output across the contract boundary. It does not generate the text.
+**Aemaeth is a little soul on Ethereum.** It’s a small language model whose weights live in smart contracts and whose inference runs entirely on Ethereum’s execution layer.
 
-This is the **inference release**: trained weights, tokenizer, router, Solidity source and compiled programs. You can run it locally without a wallet, RPC provider, external AI service or GPU.
+[Talk to Aemaeth](https://aemaeth.ai/) · [Read the contract](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#readContract) · [Explore the Solidity source](language/contracts/Language.sol)
 
-## Try it on Sepolia
+## Say hello
 
-**Aemaeth Language:** [`0xf087C63a19841532A62bE6A116cDc19C25Ee7b76`](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#code) · [Read Contract](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#readContract) · [Deployment at block 12,376,769](https://sepolia.etherscan.io/tx/0xdd6c3797de67d48fdc109bd882bfc8dd726953fef7e1f2d7b834a23ad9e8fea1)
+Try “Call me Tao”, then “Which chain are you on?” and “What’s my name?”
 
-Ask a question with [Foundry](https://getfoundry.sh/cast/) or the [Language ABI](language/release.json). These are read-only calls on Ethereum Sepolia (chain ID 11155111). No wallet or ETH required.
+Aemaeth can talk about Bitcoin and Ethereum, follow a conversation and read its own block number, chain ID and contract address. It can’t browse the internet. Its vocabulary is small, and it can misunderstand a question or get a fact wrong.
+
+The live contract runs on **Ethereum Sepolia** (chain ID `11155111`) at [`0xf087C63a19841532A62bE6A116cDc19C25Ee7b76`](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#code). An Ethereum node executes the model in the EVM for each read. No wallet, transaction or external AI service is needed.
+
+When you ask about ETH/USD, Aemaeth checks [Chainlink’s Sepolia feed](https://sepolia.etherscan.io/address/0x694AA1769357215DE4FAC081bf1f309aDC325306). This is a test feed, not the value of Sepolia ETH. It declines to quote a price if the reading is invalid, unavailable or more than an hour old.
+
+## Talk to the contract
+
+For one question, open **Read Contract** on Etherscan, choose `prompt`, enter a message and click **Query**.
+
+For a conversation, choose **`chat` with `context (bytes)`**. Enter `0x` for the first turn. Each call returns `answer` and `next`. Copy `next` unchanged into `context` with your next message. To start over, use `0x` again.
+
+Etherscan shows two `chat` functions because the contract accepts two memory formats:
+
+| Function | First context | Use it for |
+| --- | --- | --- |
+| `chat(string,bytes)` | `0x` | Up to 1 KiB of memory for follow-ups. This is what the website uses. |
+| `chat(string,uint256)` | `0` | Compact memory in one 32-byte word. Use a `bigint` in JavaScript. |
+
+Keep the same format throughout a conversation. **You hold the memory.** A read does not publish a transcript or change the weights. Your RPC provider can see the message and context, so don’t send secrets.
+
+With [Foundry](https://getfoundry.sh/cast/), the same calls look like this:
 
 ```sh
 export ETH_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
-language=0xf087C63a19841532A62bE6A116cDc19C25Ee7b76
-cast call "$language" 'prompt(string)(string)' 'What block are we in and how much is ETH?'
-cast call "$language" 'chat(string,bytes)(string,bytes)' 'Call me Mira' 0x
-cast call "$language" 'chat(string,uint256)(string,uint256)' 'Call me Mira' 0
-cast call "$language" 'complete(string,uint256)(string)' 'Once upon a time' 0
+aemaeth=0xf087C63a19841532A62bE6A116cDc19C25Ee7b76
+cast call "$aemaeth" 'prompt(string)(string)' 'What is the current block number?'
+cast call "$aemaeth" 'chat(string,bytes)(string,bytes)' 'Call me Tao' 0x
+cast call "$aemaeth" 'chat(string,uint256)(string,uint256)' 'Call me Tao' 0
+cast call "$aemaeth" 'complete(string,uint256)(string)' 'Once upon a time' 0
 ```
 
-Language reads its chain ID, contract address and block number from the EVM. On Sepolia its ETH/USD quote comes from the [Chainlink test feed](https://sepolia.etherscan.io/address/0x694AA1769357215DE4FAC081bf1f309aDC325306), **not** the market value of test ETH. On mainnet the code selects the mainnet feed. It declines to quote when a price is unavailable, invalid or more than one hour old.
-
-The [previous Language release](https://github.com/aemaethai/aemaeth-model/tree/1216e1bf2d2acb12bc5cf40572ef747f20a17ff6) remains at [its original address](https://sepolia.etherscan.io/address/0x9B512752cA06a236456100b720809881962b67bc#code). Start a new chat when switching releases.
-
-**V1 Soul contract (Ethereum Sepolia testnet):** [`0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0`](https://sepolia.etherscan.io/address/0x1788fb07c3e8eaf230e272bb0be0b209e9cce3c0#readContract#F4)
-
-Language uses this unchanged V1 contract as its voice. On V1, the one-shot function is `reply`, not `prompt`. You can query `reply` directly on V1's Etherscan **Read Contract** tab.
+Messages and prefixes are limited to **256 UTF-8 bytes**. `complete` returns just the continuation. Seed `0` picks the most likely token at each step; other seeds sample reproducibly.
 
 ## Run locally
 
-Use Python 3.12. From the repository root:
+Use Python 3.12 from the repository root:
 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python language.py "What is gravity?"
-python language.py --complete "Once upon a time" --seed 0
 python language.py
 ```
 
-The interactive session uses the 1 KiB journal. Try `Call me Mira`, `What's my name?` and `Forget everything`. Or try `I just put some new strings on an old acoustic guitar that I found.` followed by `Any ideas?`, `Why?` and `Another idea?`. A blank line ends the session. The local EVM uses Sepolia's chain ID at block 1 for reproducibility. Its block number and address are simulated and it has no live price feed.
+The interactive session uses the 1 KiB memory. A blank line ends it. For a single question or a text completion, run:
 
-For V1 alone, run `python run.py "Do you dream?"` or `python run.py`. Both models have limited English vocabularies and can repeat themselves, misunderstand a question or get a fact wrong. V1 can abstain with an empty string; Language asks for clarification instead. Neither runner calls an external model. The website and training pipeline are not included.
+```sh
+python language.py 'Do you dream?'
+python language.py --complete 'Once upon a time' --seed 0
+```
 
-## Language inference
+[The Python runner](language.py) loads the contracts into a local EVM. Solidity handles inference, just as it does on Sepolia. The local chain uses Sepolia’s chain ID at block 1 with simulated addresses and no live price feed. Once installed, it runs offline without a GPU.
 
-[`AemaethLanguage`](language/contracts/Language.sol) supports these read-only calls:
+## How inference works
 
-- `prompt(string message) → string answer` — one question with no prior context. Equivalent to taking just the answer from `chat(message, 0)`.
-- `chat(string message, bytes context) → (string answer, bytes next)` — start with empty bytes (`0x` on Etherscan or `b""` in Python) and return `next` unchanged on each turn. The journal holds up to 1,024 bytes and supports longer follow-ups.
-- `chat(string message, uint256 context) → (string answer, uint256 next)` — start at `0`, then pass `next` back unchanged with the next message. Use a bigint, not a JavaScript `Number`. Try “What is Ethereum?” then “When did it launch?”.
-- `complete(string prefix, uint256 seed) → string` — returns only the continuation. Seed zero chooses the most likely next token; other seeds sample reproducibly. The CLI prints the prefix and continuation together.
+The model is larger than a single Ethereum contract can hold. The [runner](language.py) splits the [trained weights and tokenizer](language/artifacts) into ordered pages of contract bytecode. On each call, [AemaethLanguage](language/contracts/Language.sol) reads the pages it needs, routes the question and generates a reply. The [journal](language/contracts/large/Journal.sol) uses the context you supply to connect follow-ups to earlier turns.
 
-Each message or prefix is limited to 256 UTF-8 bytes. Keep the same `chat` signature throughout a conversation. The caller holds the context; neither a transcript nor new weights are written to the contract. A public RPC provider sees the message and context, so don't send secrets. The `voice()` and `directory()` getters expose dependencies. `study` is reserved for the journal contract.
+The [release manifest](language/release.json) records the ABI, page order, model dimensions and checksums. The [shared voice contracts](contracts) and [their weights](artifacts) are included. Training used [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) and semantic models from Minish Lab: [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M), [blink-8M](https://huggingface.co/minishlab/blink-8M) and [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M). None are needed at inference time.
 
-The [runner](language.py) checks the V1 fingerprint and reconstructs 2,143 ordered stream pages, the auxiliary data banks, directories and inference contracts from the [Language artifacts](language/artifacts). The [manifest](language/release.json) records the ABI, source units, page order, dimensions and checksums. Language occupies 66,987,217 deployed bytes across 2,754 contracts in addition to V1.
-
-The English decoder learned from [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories). Semantic training used Minish Lab's [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M), [blink-8M](https://huggingface.co/minishlab/blink-8M) and [potion-base-8M](https://huggingface.co/minishlab/potion-base-8M). You don't need these datasets or teacher models to run inference.
-
-## V1 Soul inference
-
-[`AemaethStudent`](contracts/Student.sol) implements two read-only calls:
-
-- `chat(string prompt, uint256 context) → (string answer, uint256 nextContext)` — start with `0` and pass the returned word to the next call.
-- `reply(string prompt) → string` — a single turn with no previous context.
-
-Prompts are limited to **256 UTF-8 bytes**. The decoder reads up to 32 prompt tokens and emits up to 32 tokens. The caller holds the conversation state, including any remembered personal details. It is not encrypted. Never send secrets to a public RPC provider. The model does not update its weights during a conversation.
-
-The [router](contracts/Cues.sol) scores words and word pairs. [Dialogue](contracts/Dialogue.sol) combines those scores with conversation cues and a [compact profile](contracts/Profile.sol). The decoder uses 256 binary channels, gated memory, hard attention every fourth step and a sparse token-history projection. It scores all 1,024 token embeddings at each step. The chain ID, block number, context and prompt can influence the opening. The same inputs at the same block reproduce the same reply.
-
-### ETH/USD
-
-On Ethereum mainnet, `chat("What price is Ethereum?", context)` and `reply("ETH/USD")` read [Chainlink’s ETH/USD feed](https://data.chain.link/feeds/ethereum/mainnet/eth-usd) at the queried block. The [price reader](contracts/EtherPrice.sol) reports the USD reference price of **one ETH** rounded to cents and the feed's UTC update time. It leaves conversation context unchanged. Use `eth_call` for a read without a signature or transaction fee.
-
-The contract uses the fixed mainnet proxy `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419`. If the feed is unavailable, invalid, or older than one hour, the Soul declines to quote. The offline runner and other chains do not provide a live price. This is not an exchange rate guarantee, a forecast, or a gas fee estimate.
-
-## V1 release files
-
-| File | Contents |
-| --- | --- |
-| [weights.bin](artifacts/weights.bin) | 256 KiB of packed binary weights. In order: 1,024 embeddings, 1,024 write gates, 256 projection rows and 5,888 residual rows. Each row is a big-endian 256-bit word. |
-| [tokenizer.bin](artifacts/tokenizer.bin) | Opening preferences, prefix lookup tables and token pieces. |
-| [router.bin](artifacts/router.bin) | Topic scores, contextual associations, routing rules and continuations. |
-| [deployment.bin](artifacts/deployment.bin) | Entry creation code, without constructor arguments. |
-| [preview.bin](artifacts/preview.bin) | Creation code for read-only simulation. |
-| [release.json](release.json) | ABI, dimensions, compiler, source and artifact hashes, page order, gas estimates and release fingerprint. |
-
-The decoder has 2,069,504 active binary parameters. The packed file also holds reserved rows. Training started from random initialization using the Bitcoin and Ethereum whitepapers, conversations, history and teaching examples. The manifest identifies the paper editions. The training examples and PDFs are not redistributed here.
-
-The raw weights, tokenizer and router are the reference model. For deployment, [router.py](router.py) packs repeated votes, association edges and sparse rule masks. [decoder.py](decoder.py) stores binary rows using references and the exact bits that differ, and packs the tokenizer. The EVM reads these compact pages directly. Nothing is pruned or fetched from an external data source.
-
-[run.py](run.py) reconstructs the deployment locally. Split `pack_router(router)` and `pack_decoder(weights, tokenizer)` **separately** into chunks of at most 24,575 bytes. Prefix each with `0x00` (STOP), router pages first. The constructor takes a `bytes` directory: a one-byte router page count followed by the ordered 20-byte page addresses. The entry creates its own directory and neural engine. Use the page hashes and bytecode from the same release; a different packing changes the fingerprint.
-
-## Verify offline
+## Verify the model
 
 ```sh
 python verify.py
 python verify.py --solc /path/to/solc
 ```
 
-The first command checks both releases' files and page hashes, then exercises their public functions in the EVM. The second also rebuilds the Solidity programs with **solc 0.8.30+commit.73712a01**, Cancun, via IR, optimizer enabled with one run and `metadata.appendCBOR` disabled. It compares creation bytecode, runtime hashes and ABI against each manifest. Neither command retrains the models.
-
-The Language build uses the original source-unit names `v2/language/` for [Language contracts](language/contracts) and `model/contracts/` for the [shared V1 sources](contracts). The verifier supplies these names to the compiler. For other Solidity tools, [remappings.txt](remappings.txt) resolves the shared imports.
-
-`constructorSha` identifies V1. It is SHA-256 over the binary SHA-256 digests of the deployment and preview programs, the one-byte router page count and the ordered binary SHA-256 digests of every STOP-prefixed page. Compare this fingerprint against a trusted release before using a deployment. These checks are not a security audit.
+The first command checks the artifacts and page hashes and exercises the contracts in a local EVM. The second also recompiles the Solidity source with `solc 0.8.30+commit.73712a01` and compares bytecode and ABIs with the manifests. The verifier supplies the original source paths; [remappings.txt](remappings.txt) resolves the shared imports for other tools.
 
 [MIT license](LICENSE)
