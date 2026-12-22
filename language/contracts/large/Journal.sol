@@ -123,7 +123,7 @@ contract Journal is LessonRequests {
         // for a comparison. Direct disagreement preserves the old subject.
         bool eligible = !TurnPolicy.declaration(bytes32(input) | bytes32(type(uint256).max / 255 * 32), input);
         OpenTalk.Plan memory opening;
-        if (eligible && (input.length >= 7 || anchored(cue))) {
+        if (eligible && (input.length >= 4 || anchored(cue))) {
             (uint256 topic, string memory response) = composer.personal(input, cue);
             if (bytes(response).length != 0) {
                 if (topic != 0) return (response, topic);

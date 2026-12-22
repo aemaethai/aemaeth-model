@@ -4,6 +4,13 @@
 
 [Talk to Aemaeth](https://aemaeth.ai/) · [View the deployment](https://sepolia.etherscan.io/tx/0x7421ca62abaa018551ed99373cd90b43013de6bf11dcc2b3899065afab854147) · [Explore the Solidity source](language/contracts/Language.sol)
 
+## Versions
+
+- **[language-v1.0.0](https://github.com/aemaethai/aemaeth-model/tree/language-v1.0.0)** matches the live Sepolia deployment and aemaeth.ai. Check out this tag to reproduce the deployed model.
+- **[language-v1.1.0-rc.1](https://github.com/aemaethai/aemaeth-model/tree/language-v1.1.0-rc.1)** is the local release candidate, not a new deployment. It distinguishes asking for space from asking for a listener. Try “I feel sad today”, “Stop.”, “OK.” and “How did I feel earlier?”. Then try “I’m ready to talk again. Can you listen?”
+
+This repository contains inference weights, contracts, a local runner and offline verification. No training data or website checkout is needed.
+
 ## Say hello
 
 Try “Call me Tao”, then “Which chain are you on?” and “What’s my name?”

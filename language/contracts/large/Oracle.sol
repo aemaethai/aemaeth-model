@@ -32,10 +32,10 @@ contract Oracle {
     constructor(address directory, address cadence) {
         // The last link is the fixed header and passages, not a hash shard.
         bytes memory links = directory.code;
-        require(links.length == 1 + 19 * 20 && cadence.code.length == 561);
+        require(links.length == 1 + 17 * 20 && cadence.code.length == 561);
         address page;
         assembly ("memory-safe") { page := mload(add(links, mload(links))) }
-        require(page.code.length > 122 + 2 * 219);
+        require(page.code.length > 156 + 2 * 244);
         weights = page;
         dictionary = directory;
         moves = cadence;
@@ -44,7 +44,8 @@ contract Oracle {
     function classify(bytes calldata text, bool active, bool interrupting, bool checking, bool occupied, uint256 state)
         private view returns (uint256 kind, Tone tone, Change change, uint256 evidence)
     {
-        if (text.length < 7 || text.length > 256) return (0, Tone.None, Change.None, 0);
+        if (text.length > 256) return (0, Tone.None, Change.None, 0);
+        uint256 request;
         address page = weights;
         bytes memory links = dictionary.code;
         assembly ("memory-safe") {
@@ -54,49 +55,61 @@ contract Oracle {
                 let mask := 0x00ff00ff00ff00ff00ff00ff00ff00ff
                 v := or(and(x, mask), shl(128, and(shr(8, x), mask)))
             }
-            // The other eight votes arrive in a single 64-bit word.
+            // Four request votes fit in one word with no high half to split.
+            function four(x) -> v {
+                x := and(or(x, shl(16, x)), 0x0000ffff0000ffff)
+                v := and(or(x, shl(8, x)), 0x00ff00ff00ff00ff)
+            }
             function spread(x) -> v {
                 x := and(x, 0xffffffffffffffff)
                 x := and(or(x, shl(32, x)), 0x00000000ffffffff00000000ffffffff)
                 x := and(or(x, shl(16, x)), 0x0000ffff0000ffff0000ffff0000ffff)
                 v := and(or(x, shl(8, x)), 0x00ff00ff00ff00ff00ff00ff00ff00ff)
             }
-            // The last two shards have only change votes. Accumulate at
-            // the free memory pointer for the duration of this assembly
-            // block; the two scratch words already hold a row and tone.
-            function transition(dir, key) {
-                let shard := and(shr(8, key), 1)
-                let addr := mload(add(add(dir, 341), mul(shard, 20)))
-                extcodecopy(addr, 0, add(1, shl(1, and(key, 255))), 4)
-                let end := and(shr(224, mload(0)), 65535)
-                for { let p := shr(240, mload(0)) } lt(p, end) { p := add(p, 21) } {
-                    extcodecopy(addr, 0, add(p, 1), 21)
-                    let row := mload(0)
-                    if iszero(and(xor(shr(216, row), shr(8, key)), 0xffffffff)) {
-                        let tmp := mload(64)
-                        mstore(tmp, add(mload(tmp), widen(shr(88, row))))
-                        mstore(add(tmp, 64), or(mload(add(tmp, 64)), byte(0, row)))
-                        leave
-                    }
-                }
-            }
+            // Fetch the bucket once. The first four temporary words hold
+            // change votes, mode, evidence and requests. The variable-size
+            // bucket follows them and is reused for the next word or pair.
             function lookup(dir, key) -> v {
-                if mload(add(mload(64), 32)) { transition(dir, key) }
-                let shard := and(shr(8, key), 15)
-                let addr := mload(add(add(dir, 21), mul(shard, 20)))
+                let addr := mload(add(add(dir, 21), mul(and(shr(8, key), 15), 20)))
                 extcodecopy(addr, 0, add(1, shl(1, and(key, 255))), 4)
-                let end := and(shr(224, mload(0)), 65535)
-                for { let p := shr(240, mload(0)) } lt(p, end) { p := add(p, 29) } {
-                    extcodecopy(addr, 0, add(p, 1), 29)
-                    let row := mload(0)
-                    if iszero(and(xor(shr(216, row), shr(8, key)), 0x7fffffffff)) {
-                        // Scratch word 1 holds the topic flag at bit 255 and
-                        // the emotional scores in its low 128 bits.
-                        let sums := or(mload(32), shl(255, shr(255, row)))
-                        mstore(32, add(sums, spread(shr(24, row))))
-                        v := widen(shr(88, row))
-                        leave
+                let start := shr(240, mload(0))
+                let size := sub(and(shr(224, mload(0)), 65535), start)
+                if iszero(size) { leave }
+                let tmp := mload(64)
+                let p := add(tmp, 128)
+                extcodecopy(addr, p, add(start, 1), size)
+                let end := add(p, size)
+                let target := shr(8, key)
+                for {} lt(p, end) {} {
+                    let row := mload(p)
+                    // Mask off the three wide-head flags to get the payload
+                    // length. Bits 2 and 0 identify the 4- and 17-byte heads.
+                    let shape := byte(5, row)
+                    p := add(p, 6)
+                    if and(xor(shr(216, row), target), 0x7fffffffff) {
+                        p := add(p, and(shape, 0x3d))
+                        continue
                     }
+                    if and(shape, 4) {
+                        let ptr := add(tmp, 96)
+                        mstore(ptr, add(mload(ptr), four(shr(224, mload(p)))))
+                        p := add(p, 4)
+                    }
+                    if and(shape, 1) {
+                        let delta := mload(p)
+                        mstore(tmp, add(mload(tmp), widen(shr(120, delta))))
+                        mstore(add(tmp, 64), or(mload(add(tmp, 64)), byte(0, delta)))
+                        p := add(p, 17)
+                    }
+                    // Three optional wide heads, at most 32 bytes in total.
+                    // Each 16-bit sum is < 32768, leaving bit 255 free.
+                    let sums := or(mload(32), shl(255, shr(255, row)))
+                    row := mload(p)
+                    if and(shape, 2) { v := widen(shr(128, row)) row := shl(128, row) }
+                    if and(shape, 64) { sums := add(sums, spread(shr(192, row))) row := shl(64, row) }
+                    if and(shape, 128) { sums := add(sums, shl(128, spread(shr(192, row)))) }
+                    mstore(32, sums)
+                    leave
                 }
             }
             function pair(addr, a, b) -> v {
@@ -126,6 +139,44 @@ contract Oracle {
                 // to know. Never turn a boundary into another question.
                 if and(lt(label, 5), lt(sub(high, next), and(config, 65535))) { label := 2 }
             }
+            // The speaker can decline even while reporting a strong feeling.
+            // The fourth class is only actionable after an agreed pause.
+            function permission(header, question, previous, mood) -> label {
+                extcodecopy(header, 0, 141, 16)
+                let config := mload(0)
+                let scores := add(mload(add(mload(64), 96)), four(shr(224, config)))
+                if question { scores := add(scores, four(and(shr(192, config), 0xffffffff))) }
+                if previous { scores := add(scores, four(and(shr(160, config), 0xffffffff))) }
+                let neutral := and(scores, 65535)
+                let listening := and(shr(32, scores), 65535)
+                let best := 0
+                for { let i := 1 } lt(i, 4) { i := add(i, 1) } {
+                    scores := shr(16, scores)
+                    let score := and(scores, 65535)
+                    if gt(score, best) { best := score label := i }
+                }
+                let margin := 0
+                if eq(label, 1) { margin := signextend(1, shr(144, config)) }
+                if eq(label, 2) { margin := signextend(1, shr(128, config)) }
+                if iszero(sgt(sub(best, neutral), margin)) { label := 0 }
+                // "No questions, just listen" can score for both. Keep a
+                // listening turn when both readers independently support it.
+                if and(and(eq(label, 1), eq(mood, 6)), gt(listening, neutral)) { label := 2 }
+            }
+            function moment(header, sums, question) -> label {
+                extcodecopy(header, 0, 123, 18)
+                let config := mload(0)
+                let scores := add(and(shr(128, sums), 0x7fffffffffffffffffffffffffffffff), spread(shr(192, config)))
+                if question { scores := add(scores, spread(shr(128, config))) }
+                let reject := and(scores, 65535)
+                let best := 0
+                for { let i := 1 } lt(i, 8) { i := add(i, 1) } {
+                    scores := shr(16, scores)
+                    let score := and(scores, 65535)
+                    if gt(score, best) { best := score label := i }
+                }
+                if iszero(sgt(sub(best, reject), signextend(1, shr(112, config)))) { label := 0 }
+            }
             function direction(header, question, count) -> label {
                 let tmp := mload(64)
                 let signals := mload(add(tmp, 64))
@@ -151,7 +202,7 @@ contract Oracle {
                 extcodecopy(header, 0, add(119, shl(1, cold)), 2)
                 if iszero(sgt(sub(best, reject), signextend(1, shr(240, mload(0))))) { label := 0 }
             }
-            function predict(dir, header, start, end, prior, switching, previousTone, busy) -> result, mood, delta {
+            function predict(dir, header, start, end, prior, switching, previousTone, busy) -> result, mood, delta, limit {
                 mstore(32, 0)
                 let scores := 0
                 let previous := 14695981039346656037
@@ -179,19 +230,24 @@ contract Oracle {
                     scores := add(scores, add(lookup(dir, word), pair(dir, previous, word)))
                     previous := word
                 }
-                if lt(count, 2) { leave }
+                if iszero(count) { leave }
                 scores := add(scores, pair(dir, previous, 14695981039346656037))
+                let short := or(lt(count, 2), lt(sub(end, start), 7))
+                if iszero(short) { mood := feeling(header, mload(32), question, previousTone, busy) }
+                limit := permission(header, question, previousTone, mood)
+                if short { leave }
                 let cautious := or(switching, iszero(shr(255, mload(32))))
-                if mload(add(mload(64), 32)) { delta := direction(header, question, count) }
-                mood := feeling(header, mload(32), question, previousTone, busy)
+                delta := direction(header, question, count)
+                let scene := moment(header, mload(32), question)
+                if scene { result := add(15, scene) leave }
                 extcodecopy(header, 0, 1, 54)
                 scores := add(scores, widen(shr(128, mload(0))))
                 if question { scores := add(scores, widen(mload(0))) }
                 if prior { scores := add(scores, widen(shr(128, mload(32)))) }
                 let reject := and(scores, 65535)
                 let best := 0
-                let limit := add(11, mul(5, prior))
-                for { let i := 1 } lt(i, limit) { i := add(i, 1) } {
+                let ceiling := add(11, mul(5, prior))
+                for { let i := 1 } lt(i, ceiling) { i := add(i, 1) } {
                     scores := shr(16, scores)
                     let v := and(scores, 65535)
                     if gt(v, best) { best := v result := i }
@@ -201,26 +257,27 @@ contract Oracle {
                 if iszero(sgt(sub(best, reject), margin)) { result := 0 }
             }
             mstore(mload(64), 0)
-            // Mode 0 skips both extra pages for cold questions, keeping
-            // the generation budget available to the original voice.
+            // A request for space can end in a question even after an
+            // urgent disclosure. Collect safety evidence on both paths.
             // Mode 1 admits only a self-report, mode 2 an update as well.
-            let mode := iszero(eq(byte(0, calldataload(sub(add(text.offset, text.length), 1))), 63))
-            if state { mode := 2 }
-            mstore(add(mload(64), 32), mode)
+            mstore(add(mload(64), 32), add(1, iszero(iszero(state))))
             mstore(add(mload(64), 64), 0)
-            kind, tone, change := predict(links, page, text.offset, add(text.offset, text.length),
-                                          active, interrupting, checking, occupied)
+            mstore(add(mload(64), 96), 0)
+            kind, tone, change, request := predict(links, page, text.offset, add(text.offset, text.length),
+                                                   active, interrupting, checking, occupied)
             evidence := mload(add(mload(64), 64))
         }
         // An active subject already knows how to listen without losing the
         // thread. A correction needs an actual interpretation to retract.
+        if (request == 1 || (request == 3 && state >= CLOSED && state < RETRACTED)) tone = Tone.Space;
+        else if (request == 2 && tone != Tone.Space) tone = Tone.Listen;
         if (!checking && (tone == Tone.Repair || (occupied && tone == Tone.Listen))) tone = Tone.None;
     }
 
     function passage(uint256 slot) private view returns (string memory line) {
         address page = weights;
         assembly ("memory-safe") {
-            extcodecopy(page, 0, add(123, shl(1, slot)), 4)
+            extcodecopy(page, 0, add(157, shl(1, slot)), 4)
             let offset := shr(240, mload(0))
             let size := sub(and(shr(224, mload(0)), 65535), offset)
             line := mload(64)
@@ -274,6 +331,12 @@ contract Oracle {
     }
 
     function readThread(uint256 cue, uint256 index) private pure returns (uint256 state, uint256 topic, Part last) {
+        // Grounded topics start at one. An anchored zero and its pair
+        // bit carry the two extra conversations without taking a lesson.
+        if (index == 0 && anchored(cue)) {
+            uint256 part = uint256(Grounding.cursor(cue));
+            if (part <= uint256(Part.Wonder)) return (0, cue & 0x1000 == 0 ? 20 : 21, Part(part));
+        }
         if (index >= FIRST && index <= FIRST + 5) {
             uint256 part = uint256(Grounding.cursor(cue));
             bool pair = cue & 0x1000 != 0;
@@ -367,6 +430,12 @@ contract Oracle {
             if (change == Change.Space || tone == Tone.None) tone = Tone(uint256(change) - 8);
             change = Change.None;
         }
+        // "Bad day, no questions" is still a boundary. A repeated request
+        // gets the short acknowledgement, never another joke or a probe.
+        if (kind == 22) {
+            if (state >= CLOSED) return checkIn(Tone.Space, state);
+            return (mark(CLOSED, state != 0), passage(242));
+        }
         if (index == 1016 && tone == Tone.Listen) tone = Tone.None;
         if (tone == Tone.Space || tone == Tone.Listen ||
             (tone == Tone.Repair && change < Change.Sad)) return checkIn(tone, state);
@@ -377,6 +446,8 @@ contract Oracle {
             (change != Change.Detail || (tone == Tone.None && index != 1016))) return track(change, state);
         if (state != 0 && tone == Tone.None && kind == 0 && index != 1016) {
             uint256 move = Cadence.predict(moves, text, 4);
+            // A request for a reason isn't consent to reopen a closed subject.
+            if (state >= CLOSED && state < RETRACTED && move == 3) return track(Change.Recall, state);
             if ((state >= UNNAMED || (state > LISTENING * ROOTS && state < CLOSED)) &&
                 (move == 1 || move == 5 || move == 6 || move == 7 || move == 9 || move == 12 || move == 13)) {
                 tone = Tone.Listen;
@@ -387,12 +458,23 @@ contract Oracle {
                 return track(Change.Detail, state);
         }
         if (tone != Tone.None) return checkIn(tone, state);
-        uint256 topic = kind > 0 && kind <= 10 ? kind : prior;
+        // Narrow openings share the existing shrine, horizon, goodness
+        // and affection threads. An explicit wish is not a request to grant one.
+        if (kind >= 16 && kind <= 19) {
+            uint256 shared = kind == 16 ? 1 : kind == 17 ? 7 : kind == 18 ? 6 : 5;
+            tag = Grounding.tag(FIRST + (shared-1) % 5, Grounding.Part.Notice, shared == prior, shared > 5);
+            return (tag, passage(218 + kind - 16));
+        }
+        uint256 topic = kind == 20 || kind == 21 || (kind > 0 && kind <= 10) ? kind : prior;
         if (topic == 0) return (0, "");
         Part part = Part.Opening;
         if (topic == prior) {
-            part = follow(text, last, kind);
+            part = follow(text, last, kind > 15 ? 0 : kind);
             if (part == Part.None) return (0, "");
+        }
+        if (topic >= 20) {
+            tag = Grounding.tag(0, Grounding.Part(uint256(part)), topic == prior, topic == 21);
+            return (tag, passage(222 + (topic - 20) * 10 + uint256(part) - 1));
         }
         tag = Grounding.tag(FIRST + (topic-1) % 5, Grounding.Part(uint256(part)), topic == prior, topic > 5);
         return (tag, passage((topic - 1) * 10 + uint256(part) - 1));

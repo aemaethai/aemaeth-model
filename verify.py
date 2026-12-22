@@ -132,10 +132,19 @@ def verify_language(model):
     earlier, context = model.chat("How did I feel earlier?", context)
     if "sad earlier" not in earlier or "eased" not in earlier:
         raise ValueError("Journal lost the change in feeling")
-    _, context = model.chat("Please stop asking about it.", context)
-    later, _ = model.chat("How did I feel earlier?", context)
-    if "won't bring it back up" not in later or "sad" in later:
-        raise ValueError("Chat resurfaced a subject after being asked to stop")
+    for refusal in ("Please stop asking about it.", "Stop."):
+        answer, paused = model.chat(refusal, context)
+        if "?" in answer:
+            raise ValueError("Chat asked a follow-up after a refusal")
+        if refusal == "Stop.":
+            answer, paused = model.chat("OK.", paused)
+            if "?" in answer:
+                raise ValueError("Acknowledgement reopened a closed topic")
+        later, _ = model.chat("How did I feel earlier?", paused)
+        if "won't bring it back up" not in later or "sad" in later:
+            raise ValueError("Chat resurfaced a subject after being asked to stop")
+    if "listen" not in model.prompt("Can we talk?").lower():
+        raise ValueError("Chat mistook a request to talk for a refusal")
     _, journal = model.chat("I just put some new strings on an old acoustic guitar that I found.", b"")
     idea, journal = model.chat("Any ideas?", journal)
     reason, journal = model.chat("Why?", journal)

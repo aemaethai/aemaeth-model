@@ -218,7 +218,7 @@
   "composerRuntimeBytes": 23121,
   "weaveRuntimeBytes": 21335,
   "loomRuntimeBytes": 17047,
-  "oracleRuntimeBytes": 8700,
+  "oracleRuntimeBytes": 10422,
   "contextBytes": 1024,
   "immutables": {
     "19508": [
@@ -412,13 +412,13 @@
     "v2/language/large/Sequence.sol": "39ff4dcae0cffc88017225d46ee499980710c39e246814c463ff3330a59ad6d4",
     "v2/language/large/Current.sol": "93a8f0a351202800bfc034a30706eadce84cf536aac7138ba0915bfda7fcfab4",
     "model/contracts/Dialogue.sol": "97f57385978554231e8581aab92c6e50ee47415527f7eec5959a49353247a48b",
-    "v2/language/large/Journal.sol": "a424680ff82d3e42c1132dec6ef3925294c8edf5ee9599341a41582187480852",
+    "v2/language/large/Journal.sol": "dd08d2d4ca67a284107ee5d3a2a801bf620cdc7b2610c70106d4c02de3996be7",
     "v2/language/large/Rerank.sol": "550340a5423326e44cc50a14c2880d899d41f10ea4c11ca18fc81698f9c3d50d",
     "v2/language/large/OpenTalk.sol": "a046746fb8e28af29b2417e64d5e9770486a9052a6403da00eb62536589b7b14",
     "v2/language/large/Composer.sol": "a88435ed3c05b36cb463bb1fcba3c796c5794e77dfb7981f3ba71a52229573b4",
     "v2/language/large/Weave.sol": "b9428b213c9a2e3397f6457de2bac8dbfb1d16c4acb1a7f1aca57ec618cf3ad1",
     "v2/language/large/Loom.sol": "02a74ec06c1396718f7792ba4ed88615b64e43d7c5559553419a070c646fbe68",
-    "v2/language/large/Oracle.sol": "cb1f3bc854e6d60d8a6433bbeadd86dcf771c17d314208b49ab16658663b903b",
+    "v2/language/large/Oracle.sol": "97d60349d01b53fa49360384295d423b9da21ec73ee42e6261f32e05d91da628",
     "v2/language/large/EtherPrice.sol": "9a6c8d5127473f34989711e6aafc02397074ab6ee1929c712a315b264b9a581c"
   },
   "voiceSha256": "b3b554c8d290ad30932c6045696932365fcecead3c889b3c374a78c491f05006",
@@ -429,13 +429,13 @@
     "deployment.bin": "f4914ddcfae9a59b847a669a2ef1c5d11c328da8c06272be24a32c58c775093d",
     "deductions.bin": "8919c5051f1c04a396449f9338250584266ef895995ad517b4779dccdeb47487",
     "experts-deployment.bin": "1d67c653f8b606a666dfe80913f82fd8b3681fbfe8f18b4d07871ca580d9615b",
-    "journal.bin": "62a4822f6c5bff1d8fe2dad8a163eaac251e18c09769498dbbba405d619ef49b",
+    "journal.bin": "4c6128e9593db8d7f8d5a843c9c7a9e83e94797669afd4f9a5ad346b019a3710",
     "rerank-deployment.bin": "e9b41eb04b95c0d1915fb356de4f61fe91461161b373b947005fa3a6223949ed",
     "open-talk.bin": "543dbd1e1a104b03b9298ccea6b60080514373ae635bff5f5c4626573301cc15",
     "composer.bin": "a08c90cb58c829fece19e166959993fdca5da6b92094f4c2a1e6c0f2bd17d73f",
     "weave.bin": "b270f3fcb61f9a6e27605eb016c456b9ec4ae72e793b2c13adbb6288f6ca97a6",
     "loom.bin": "969ba919dbf5afdc59bc87c7fce56a9d01d77d6bf360663488cf2626b8424b74",
-    "oracle-deployment.bin": "b6df687e007ec2ea2037086a99e6bf8baa672345bc75539f68ce8cfa33339549",
+    "oracle-deployment.bin": "141b1576cbcfac3b0a941bc5a6eb2d89ea4f29a2f1995ef0dd5067bdad8036ad",
     "recall.bin": "aa74d08ef87c72b26de1eacd9e9e7234f4738a35be85b2ad51e3c570211110b0",
     "topics.bin": "0181a035e8453cf0f402dfb4f157631b7c2c58049717f86b3ae9e19191e92d1a",
     "contrast.bin": "6e425efa8a14912f3095ec851d3b4a8311e2e61e885f0dd5f9b4099c43e076ec",
@@ -462,7 +462,7 @@
     "weave-clauses.bin": "3eb8b65215ec9d68c24cdfb67cdf9099a9f1fc3f53c92d356698478ec81220a2",
     "loom-weights.bin": "f29045628132f4c3791f4418ecf8ff888923213febd37e93fbd2296c6ff2b7aa",
     "rapport.bin": "7c44530894aeb620ce760c6bb6f17258235496fb07c5006aa5a6c4167df55b59",
-    "oracle.bin": "ff0894eb7cdcfac818e0e806c0575595d13fdf1b666c926306dfc567e29ef802"
+    "oracle.bin": "46046d6b9f98a0a4102a764a07739020c3f947a02f6d3d006cfe591db9ecf3af"
   },
   "cuePages": 192,
   "primaryPages": 1446,
@@ -2608,8 +2608,8 @@
     "f0e5001f9d8fec4b29276818ce52df613162359781970d91246ec76d024e0605",
     "601413895d575ffeb6d9b07c3765463d08bac1824df125bcf7fb1dd6d03b85da"
   ],
-  "dataBytes": 66811642,
-  "deployedBytes": 67103075,
+  "dataBytes": 66805356,
+  "deployedBytes": 67098469,
   "decoder": {
     "vocabulary": 16384,
     "bits": 1,
