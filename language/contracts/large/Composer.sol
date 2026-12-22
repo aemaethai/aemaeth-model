@@ -7,6 +7,7 @@ import {Exchange} from "./Exchange.sol";
 import {anchored} from "./OpenTalk.sol";
 import {Grounding} from "./Grounding.sol";
 import {Attention} from "./Attention.sol";
+import {Oracle} from "./Oracle.sol";
 
 // The last four discussion codes and five part bits identify a neighborhood.
 // The profile stays untouched. The high three bits remember the last choice.
@@ -37,6 +38,7 @@ contract Composer {
     address private immutable language;
     address private immutable grammar;
     address private immutable identity;
+    Oracle private immutable oracle;
     address private immutable anchors;
     address private immutable thoughts;
     address private immutable requests;
@@ -64,16 +66,17 @@ contract Composer {
 
     constructor(address conditions, address decoder, address cadence, address spans, address persona,
                 address projection, address segments, address acts, address events, address patterns,
-                address attention, address memoryKeys, uint256 ids, uint256 count, uint256 cases) {
+                address attention, address memoryKeys, Oracle personalVoice, uint256 ids, uint256 count, uint256 cases) {
         require(persona.code.length > 1 && persona.code.length % 20 == 1 && ids != 0 &&
                 conditions.code.length > 1 && conditions.code.length % 20 == 1 && decoder.code.length == 701 &&
                 events.code.length > 1 && events.code.length % 20 == 1 &&
                 cadence.code.length == 561 && spans.code.length > 1 && spans.code.length % 20 == 1);
         identity = persona;
+        oracle = personalVoice;
         lessons = ids;
         require(projection.code.length > 1 && projection.code.length % 20 == 1 && acts.code.length == 141 &&
                 patterns.code.length > 1 && patterns.code.length % 20 == 1 &&
-                count > 255 && cases > 127 && cases < 256 && count + cases < 1024 &&
+                count > 255 && cases > 127 && cases < 256 && count + cases < 1002 &&
                 segments.code.length == 1 + 20 * ((count + cases + 16) / 17));
         anchors = projection;
         thoughts = segments;
@@ -100,7 +103,11 @@ contract Composer {
     // The first 21 classes name ten-bit lessons. A challenge questions
     // the inference without retracting it. The other three classes can
     // only open a conversation after more specific readers have declined.
-    function personal(bytes calldata text) external view returns (uint256 topic, string memory answer) {
+    function personal(bytes calldata text, uint256 cue) external view returns (uint256 topic, string memory answer) {
+        // A spoken oracle turn includes its own cursor. A lesson returns
+        // only a label, and a disagreement has words but no replacement tag.
+        (topic, answer) = oracle.answer(text, cue);
+        if (topic != 0) return (topic, answer);
         uint256 kind = Exchange.intent(identity, text);
         if (kind != 25) return ((lessons >> (10 * kind)) & 1023, "");
         Generation memory g;
@@ -313,6 +320,7 @@ contract Composer {
         g.seed = uint256(keccak256(text));
         uint256 previous;
         uint256 last;
+        bool sharing;
         if (listening(cue)) {
             uint256 index = (((cue >> 8) & 31) << 2) + (cue & 3);
             uint256 code = ((index - 84) << 3) | (cue >> 253);
@@ -322,16 +330,25 @@ contract Composer {
             uint256 family = last < 6 ? 3 : last < 9 ? 5 : last < 12 ? 1 : 4;
             uint256 move = Cadence.predict(moves, text, family);
             if (move >= 14) return ("", 0, 0, 0);
-            if (last == 12 && (move == 1 || move == 6 || move == 7 || move == 9 || move == 12 || move == 13)) move = 5;
-            if (last == 12 && move == 3) move = 2;
+            if (last == 12) {
+                // A detail, setback or success can introduce a new story.
+                // Let the disclosure reader update it before acknowledging.
+                sharing = move == 9 || move == 12 || move == 13;
+                if (move == 1 || move == 6 || move == 7) move = 5;
+                else if (move == 3) move = 2;
+            }
             if (move == 1 || move == 2 || move == 3 || move == 4 || move == 5 || move == 10 || move == 11) {
                 (answer, tag) = respond(g, text, previous, last, move);
                 return (answer, tag, 0, 0);
             }
         }
-        if (text.length < 12 || text[text.length - 1] == '?') return ("", 0, 0, 0);
-        Exchange.Reading memory r = Exchange.infer(listener, text, false, false, previous);
-        if (r.kind == 0) return ("", 0, 0, 0);
+        Exchange.Reading memory r;
+        if (text.length >= 12 && text[text.length - 1] != '?')
+            r = Exchange.infer(listener, text, false, false, previous);
+        if (r.kind == 0) {
+            if (!sharing) return ("", 0, 0, 0);
+            r.kind = previous;
+        }
         if (last == 12) {
             // A new detail can shift the subject, not the request to listen.
             (answer,) = respond(g, text, r.kind, last, 5);

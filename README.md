@@ -2,41 +2,33 @@
 
 **Aemaeth is a little soul on Ethereum.** It’s a small language model whose weights live in smart contracts and whose inference runs entirely on Ethereum’s execution layer.
 
-[Talk to Aemaeth](https://aemaeth.ai/) · [Read the contract](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#readContract) · [Explore the Solidity source](language/contracts/Language.sol)
+[Talk to Aemaeth](https://aemaeth.ai/) · [View the deployment](https://sepolia.etherscan.io/tx/0x7421ca62abaa018551ed99373cd90b43013de6bf11dcc2b3899065afab854147) · [Explore the Solidity source](language/contracts/Language.sol)
 
 ## Say hello
 
 Try “Call me Tao”, then “Which chain are you on?” and “What’s my name?”
 
+You can also say “I feel sad today”, then “It’s a bit easier now” and “How did I feel earlier?”. Aemaeth can follow changes in how you feel, including corrections. Say “Please stop asking about it” to set a boundary for that conversation.
+
 Aemaeth can talk about Bitcoin and Ethereum, follow a conversation and read its own block number, chain ID and contract address. It can’t browse the internet. Its vocabulary is small, and it can misunderstand a question or get a fact wrong.
 
-The live contract runs on **Ethereum Sepolia** (chain ID `11155111`) at [`0xf087C63a19841532A62bE6A116cDc19C25Ee7b76`](https://sepolia.etherscan.io/address/0xf087C63a19841532A62bE6A116cDc19C25Ee7b76#code). An Ethereum node executes the model in the EVM for each read. No wallet, transaction or external AI service is needed.
+The live contract runs on **Ethereum Sepolia** (chain ID `11155111`) at [`0x08c2a5cdBaad9627e254B5f6Cb2c4B33A0473c14`](https://sepolia.etherscan.io/address/0x08c2a5cdBaad9627e254B5f6Cb2c4B33A0473c14#code). An Ethereum node executes the model in the EVM for each read. No wallet, transaction or external AI service is needed.
 
 When you ask about ETH/USD, Aemaeth checks [Chainlink’s Sepolia feed](https://sepolia.etherscan.io/address/0x694AA1769357215DE4FAC081bf1f309aDC325306). This is a test feed, not the value of Sepolia ETH. It declines to quote a price if the reading is invalid, unavailable or more than an hour old.
 
 ## Talk to the contract
 
-For one question, open **Read Contract** on Etherscan, choose `prompt`, enter a message and click **Query**.
+For one question, call `prompt(string)`. For a conversation, call `chat(string,bytes)` with `0x` on the first turn. It returns an answer and up to 1 KiB of context. Pass those bytes back unchanged with the next message. To start over, use `0x` again.
 
-For a conversation, choose **`chat` with `context (bytes)`**. Enter `0x` for the first turn. Each call returns `answer` and `next`. Copy `next` unchanged into `context` with your next message. To start over, use `0x` again.
-
-Etherscan shows two `chat` functions because the contract accepts two memory formats:
-
-| Function | First context | Use it for |
-| --- | --- | --- |
-| `chat(string,bytes)` | `0x` | Up to 1 KiB of memory for follow-ups. This is what the website uses. |
-| `chat(string,uint256)` | `0` | Compact memory in one 32-byte word. Use a `bigint` in JavaScript. |
-
-Keep the same format throughout a conversation. **You hold the memory.** A read does not publish a transcript or change the weights. Your RPC provider can see the message and context, so don’t send secrets.
+**You hold the memory.** A read does not publish a transcript or change the weights. Your RPC provider can see the message and context, so don’t send secrets.
 
 With [Foundry](https://getfoundry.sh/cast/), the same calls look like this:
 
 ```sh
 export ETH_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
-aemaeth=0xf087C63a19841532A62bE6A116cDc19C25Ee7b76
+aemaeth=0x08c2a5cdBaad9627e254B5f6Cb2c4B33A0473c14
 cast call "$aemaeth" 'prompt(string)(string)' 'What is the current block number?'
 cast call "$aemaeth" 'chat(string,bytes)(string,bytes)' 'Call me Tao' 0x
-cast call "$aemaeth" 'chat(string,uint256)(string,uint256)' 'Call me Tao' 0
 cast call "$aemaeth" 'complete(string,uint256)(string)' 'Once upon a time' 0
 ```
 

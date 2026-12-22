@@ -5,17 +5,16 @@ import {Profile} from "../../../model/contracts/Profile.sol";
 import {Dialogue} from "../../../model/contracts/Dialogue.sol";
 import {Pages, Weights} from "../../../model/contracts/Pages.sol";
 import {Recall} from "./Recall.sol";
-import {Contrast} from "./Contrast.sol";
-import {OpenTalk, anchored, discussing, discussionLabel, companionCue, threaded} from "./OpenTalk.sol";
+import {OpenTalk, anchored, discussing, discussionLabel, companionCue, threaded, threadIndex} from "./OpenTalk.sol";
 import {Composer, composing, listening} from "./Composer.sol";
 import {Weave, currentMove, woven} from "./Weave.sol";
 import {TurnPolicy} from "./TurnPolicy.sol";
 import {LessonRequests} from "./Conversation.sol";
 import {Experts} from "../Experts.sol";
+import {writing} from "../Imagination.sol";
 
 interface LanguageEngine {
     function voice() external view returns (Pages);
-    function chat(string calldata message, uint256 context) external view returns (string memory, uint256);
     function study(uint256 topic, uint256 part) external view returns (string memory);
 }
 
@@ -33,8 +32,7 @@ contract VoiceGate {
     }
 }
 
-/// The entry's bytes overload delegates here. The original engine remains
-/// the only source of lessons, live reads, compact profile and voice turns.
+/// Resolve memory requests and carry the private decoder cursor between turns.
 /// Nothing is keyed by msg.sender or persisted to storage.
 contract Journal is LessonRequests {
     error InvalidMemory();
@@ -107,44 +105,71 @@ contract Journal is LessonRequests {
         return gate.classify(LanguageEngine(msg.sender).voice(), message, context);
     }
 
+    // These readers learned English words. Numbers alone belong to the
+    // arithmetic solver, never to a conversation or a memory request.
+    function verbal(bytes calldata input) private pure returns (bool found) {
+        assembly ("memory-safe") {
+            let end := add(input.offset, input.length)
+            for { let i := input.offset } lt(i, end) { i := add(i, 1) } {
+                if lt(sub(or(byte(0, calldataload(i)), 32), 97), 26) { found := 1 break }
+            }
+        }
+    }
+
     function select(bytes calldata input, uint256 cue) external view returns (string memory, uint256) {
+        if (!verbal(input)) return ("", 0);
         LanguageEngine decoder = LanguageEngine(msg.sender);
         // Chronology questions can mention both chains without asking
         // for a comparison. Direct disagreement preserves the old subject.
         bool eligible = !TurnPolicy.declaration(bytes32(input) | bytes32(type(uint256).max / 255 * 32), input);
-        if (input.length >= 7 && eligible) {
-            (uint256 topic, string memory doubt) = composer.personal(input);
-            if (bytes(doubt).length != 0) {
+        OpenTalk.Plan memory opening;
+        if (eligible && (input.length >= 7 || anchored(cue))) {
+            (uint256 topic, string memory response) = composer.personal(input, cue);
+            if (bytes(response).length != 0) {
+                if (topic != 0) return (response, topic);
                 if (discussing(cue)) {
-                    if (currentMove(cue) == 0) cue |= 0x8000;
+                    if (!threaded(cue) && currentMove(cue) == 0) cue |= 0x8000;
                 } else if (subject(cue) == 0) cue = 0x74ff; // Standalone disagreement.
-                return (doubt, cue);
+                return (response, cue);
             }
             if (topic != 0) return (decoder.study(topic, 0), lesson(topic));
             if (anchored(cue) && cue & 0x1000 != 0) {
                 (string memory reply, uint256 tag) = composer.revisit(input, cue);
                 if (tag != 0) return (reply, tag);
             }
+            (uint256 passage, uint256 next) = speaker.reflect(input, cue);
+            if (passage != 0) return (decoder.study(0, passage), next);
+            // A longer turn can introduce an unrelated subject even when
+            // it sounds like an answer. Keep short replies and explicit
+            // listening with the current reader.
+            if ((uint8(cue) < 90 || (input.length >= 24 && discussing(cue) && !listening(cue))) &&
+                input.length >= 12 && !TurnPolicy.preference(bytes32(input) | bytes32(type(uint256).max / 255 * 32))) {
+                opening = speaker.discussion(input, cue);
+                if (opening.tag != 0) {
+                    (, uint256 request) = lessonRequest(input);
+                    if (request != 0) opening.tag = 0;
+                }
+            }
         }
         if (eligible && (input.length >= 24 || woven(cue) || threaded(cue))) {
-            (string memory line, uint256 mark) = weaver.answer(input, cue);
+            (string memory line, uint256 mark) = weaver.answer(input, cue, opening.tag != 0);
             if (mark != 0) return (line, mark);
         }
+        if (opening.tag != 0) return render(input, opening);
         uint256 state;
         if (cue & PAIR_TAG == PAIR_TAG && !discussing(cue)) {
             uint256 previous = subject(cue) - 1024;
             if (previous >= pairCount) revert InvalidMemory();
             state = 1 + 4 * previous + ((cue >> 5) & 3);
         }
-        uint256 code = Contrast.predict(contrasts, input, state);
+        uint256 code = speaker.compare(contrasts, input, state);
         if (code == 0) {
             // Let an established conversation answer a follow-up before
             // the writing expert interprets a figurative phrase as fiction.
             bool active = companionCue(cue);
             if (!active && (input.length < 12 || discussing(cue) || subject(cue) != 0 ||
                 cue & 0xa0e0 == 0x2060 || uint8(cue) >= 90)) return ("", 0);
-            bytes32 prefix = bytes32(input) | bytes32(type(uint256).max / 255 * 32);
-            if (TurnPolicy.declaration(prefix, input)) return ("", 0);
+            if (!eligible) return ("", 0);
             (, uint256 mode) = lessonRequest(input);
             if (mode != 0) return ("", 0);
             if (!active) {
@@ -178,6 +203,7 @@ contract Journal is LessonRequests {
     }
 
     function talk(bytes calldata input, uint256 cue, bool grounded) external view returns (string memory, uint256) {
+        if (!verbal(input)) return ("", 0);
         bool active = composing(cue) || anchored(cue);
         if (active) {
             (string memory text, uint256 state) = composer.speak(input, cue, grounded);
@@ -212,6 +238,10 @@ contract Journal is LessonRequests {
             if (state != 0) return (text, state);
         }
         if (p.tag == 0) return ("", 0);
+        return render(input, p);
+    }
+
+    function render(bytes calldata input, OpenTalk.Plan memory p) private view returns (string memory, uint256) {
         LanguageEngine decoder = LanguageEngine(msg.sender);
         string memory lead;
         if (p.first != 0) lead = decoder.study(0, p.first);
@@ -227,7 +257,7 @@ contract Journal is LessonRequests {
     function clarify(Experts expert, bytes calldata input, uint256 hint, uint256 next)
         external view returns (string memory, uint256)
     {
-        if (uint16(hint) == 0 && input.length >= 16) {
+        if (uint16(hint) == 0 && input.length >= 16 && verbal(input)) {
             (string memory text, uint256 tag) = composer.situation(input, false);
             if (tag != 0) return (text, (next & PROFILE) | tag);
         }
@@ -477,7 +507,7 @@ contract Journal is LessonRequests {
     function observe(Book memory b, uint256 next, bytes calldata message, uint256 slot) private pure {
         uint256 before = b.cue;
         b.cue = next;
-        if (next & 0x80 != 0 || (next & 0x80e0 != 0x8060 && (uint8(next) < 90 || uint8(next) >= 96)))
+        if (next & 0x80 != 0 || (next & 0x80e0 != 0x8060 && !writing(next)))
             b.profile = next & PROFILE;
         visit(b, subject(next));
         bool discussion = discussing(next);
@@ -496,7 +526,15 @@ contract Journal is LessonRequests {
         if (discussion) {
             if (currentMove(next) != 0) {
                 if (currentMove(next) != currentMove(before)) b.lines[STORY] = message;
-            } else if (next & 0x8000 == 0) b.lines[STORY] = message;
+            } else if (next & 0x8000 == 0) {
+                // A revisit or a view on existing suggestions uses a
+                // non-opening phase with its follow bit clear.
+                if (threaded(next)) {
+                    uint256 index = threadIndex(next);
+                    if (index >= 3120 || (index < 2880 && index % 6 >= 3)) return;
+                }
+                b.lines[STORY] = message;
+            }
             return;
         }
         // A reciprocal question, a request for help or a reason isn't a
@@ -521,18 +559,27 @@ contract Journal is LessonRequests {
         if (output.length != 0 && output[output.length-1] == '?') b.lines[QUESTION] = output;
     }
 
-    function chat(string calldata message, bytes calldata context) external view returns (string memory answer, bytes memory next) {
+    function save(Book memory b, bytes calldata input, string memory answer, uint256 slot) private pure returns (bytes memory) {
+        if (slot != 0) b.lines[slot] = input;
+        exchange(b, input, bytes(answer));
+        return seal(b);
+    }
+
+    // A nonempty answer completes the turn here. Otherwise the entry
+    // runs its private decoder and passes the result back to record().
+    function prepare(bytes calldata input, bytes calldata context)
+        external view returns (string memory answer, bytes memory next, uint256 cue, uint256 slot)
+    {
         Book memory b = open(context);
-        bytes calldata input = bytes(message);
         bytes32 p = bytes32(input) | bytes32(type(uint256).max / 255 * 32);
         bool clearing = bytes7(p) == 'forget ' || bytes6(p) == 'clear ' || bytes14(p) == 'please forget ' ||
             bytes13(p) == 'please clear ' || bytes9(p) == 'new chat ';
         uint256 waiting = (b.path >> INVITATION) & 15;
         bool statement = input.length != 0 && input[input.length-1] != '?' && !clearing;
-        uint256 slot = statement ? field(p) : 0;
+        if (statement) slot = field(p);
         uint256 op;
         bool fragment;
-        if (slot == 0 && !clearing) {
+        if (slot == 0 && !clearing && verbal(input)) {
             bool invited = statement && (waiting != 0 || b.path & ASKED != 0);
             (op, fragment) = Recall.predict(classifier, supplement, invited ? titles : address(0), input);
         }
@@ -550,8 +597,8 @@ contract Journal is LessonRequests {
         } else if (fragment || slot == NOTE || slot == JOB || slot == MUSIC || slot == FOOD) {
             answer = personal(slot, b.lines[slot].length == 0 ? 0 : 1);
         } else {
-            uint256 cue = b.cue;
-            if (clearing && bytes9(p) == 'new chat ') return ("Let's start fresh. What shall we talk about?", "");
+            cue = b.cue;
+            if (clearing && bytes9(p) == 'new chat ') return ("Let's start fresh. What shall we talk about?", "", 0, 0);
             // Recover an interrupted thread without treating a new named
             // question as an answer to the last personal invitation.
             if (!discussing(cue) && subject(cue) == 0 && b.path & PAUSED == 0 && topicAt(b.path, 0) > 1 &&
@@ -566,28 +613,38 @@ contract Journal is LessonRequests {
                     if (tag != 0) cue = b.profile | tag;
                 }
             }
-            if (bytes(answer).length == 0) (answer, cue) = LanguageEngine(msg.sender).chat(message, cue);
-            if (woven(cue) && cue & 0x8000 != 0 && currentMove(cue) == 0 && woven(b.cue)) {
-                string memory linked = weaver.bind(b.lines[STORY], input, b.cue, cue);
-                if (bytes(linked).length != 0) answer = linked;
-            }
-            if (cue == 0 && (bytes17(bytes(answer)) == "I'll start fresh." ||
-                bytes27(bytes(answer)) == "I've let go of the details.")) return (answer, "");
-            // A bare statement of taste isn't a request for a factual
-            // lesson. Keep the trained personal reaction when applicable.
-            bool preference = slot == INTEREST || slot == HOBBY;
-            if (slot != 0 && (cue & 0xa0e0 == 0x2060 || uint8(cue) < 96 ||
-                (preference && cue & 0x80 == 0))) {
-                answer = personal(slot, b.lines[slot].length == 0 ? 0 : 1);
-                cue = b.cue;
-            }
-            if (discussing(cue) && (slot == 0 || cue != b.cue)) {
-                (answer, cue) = rememberSuggestions(b, answer, cue);
-            }
+            if (bytes(answer).length == 0) return ("", "", cue, slot);
+            // A revisited anchored conversation is already resolved.
             observe(b, cue, input, slot);
         }
-        if (slot != 0) b.lines[slot] = input;
-        exchange(b, input, bytes(answer));
-        return (answer, seal(b));
+        next = save(b, input, answer, slot);
+    }
+
+    function record(bytes calldata input, bytes calldata context, string memory answer, uint256 cue, uint256 slot)
+        external view returns (string memory, bytes memory)
+    {
+        if (cue == 0 && (bytes17(bytes(answer)) == "I'll start fresh." ||
+            bytes27(bytes(answer)) == "I've let go of the details.")) return (answer, "");
+        Book memory b = open(context);
+        b.path &= ~((uint256(15) << INVITATION) | ASKED);
+        if (woven(cue) && cue & 0x8000 != 0 && currentMove(cue) == 0 && woven(b.cue)) {
+            string memory linked = weaver.bind(b.lines[STORY], input, b.cue, cue);
+            if (bytes(linked).length != 0) answer = linked;
+        }
+        // A bare statement of taste isn't a request for a factual
+        // lesson. Keep the trained personal reaction when applicable.
+        bool preference = slot == INTEREST || slot == HOBBY;
+        if (slot != 0 && (cue & 0xa0e0 == 0x2060 || uint8(cue) < 96 ||
+            (preference && cue & 0x80 == 0))) {
+            answer = personal(slot, b.lines[slot].length == 0 ? 0 : 1);
+            // A new personal detail ends a generated story. Its temporary
+            // subject bits must not become a remembered profile or a sequel.
+            cue = writing(b.cue) ? b.profile : b.cue;
+        }
+        if (discussing(cue) && (slot == 0 || cue != b.cue)) {
+            (answer, cue) = rememberSuggestions(b, answer, cue);
+        }
+        observe(b, cue, input, slot);
+        return (answer, save(b, input, answer, slot));
     }
 }

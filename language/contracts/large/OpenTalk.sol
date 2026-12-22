@@ -3,10 +3,12 @@ pragma solidity 0.8.30;
 
 import {ModelPage} from "../../../model/contracts/Pages.sol";
 import {Discourse} from "./Discourse.sol";
+import {Contrast} from "./Contrast.sol";
 import {Exchange} from "./Exchange.sol";
 import {Cadence} from "./Cadence.sol";
 import {Focus} from "./Focus.sol";
 import {Phrasing} from "./Phrasing.sol";
+import {Grounding} from "./Grounding.sol";
 
 // Comparisons have zero in all three temporary profile bits. A nonzero
 // cursor in that namespace can carry a ten-bit conversational subject.
@@ -31,6 +33,23 @@ function threaded(uint256 cue) pure returns (bool) {
     return cue >> 253 == 7 && cue & 0x6080 == 0x6080 && index != 0 && index <= SUBJECTS;
 }
 
+function threadIndex(uint256 cue) pure returns (uint256) {
+    return ((cue & 127) - 1) * 32 + ((cue >> 8) & 31);
+}
+
+// Read the subject from the whole story, but let the closing sentence
+// ask for an opinion, a practical step or just a listener. Require a
+// space after the stop so a decimal or domain name isn't a boundary.
+function closingSentence(bytes calldata text) pure returns (bytes calldata) {
+    for (uint256 i = text.length; i > 1;) {
+        unchecked { --i; }
+        if (text[i] > 0x20 || i + 3 >= text.length) continue;
+        bytes1 c = text[i - 1];
+        if (c == '.' || c == '!' || c == '?') return text[i:];
+    }
+    return text;
+}
+
 // The next 18 low-byte codes use the three temporary high bits as a
 // subject extension instead of a question cycle. Profile bits stay intact.
 function companionCue(uint256 cue) pure returns (bool) {
@@ -51,6 +70,7 @@ contract OpenTalk {
     address private immutable phrases;
     address private immutable exchanges;
     address private immutable companions;
+    address private immutable rapport;
 
     uint256 private constant THEMES = 72;
     uint256 private constant SITUATIONS = THEMES + 8;
@@ -59,13 +79,21 @@ contract OpenTalk {
     uint256 private constant BRIDGES = FRAMES + (SUBJECTS - THEMES) * 3;
     uint256 private constant EPISODES = 144;
     uint256 private constant REPLIES = BRIDGES + 5;
+    uint256 private constant PERSONAL = REPLIES + 16 * EPISODES;
+    // Grounded subjects 1008..1023 use the same fourteen-position cursor.
+    uint256 private constant BASE = 1007;
+    enum Turn { None, Opening, Reason, Detail, Example, View, Question, Wonder, Listen,
+                Heard, Unsure, Repair, Step, Benefit, Other }
 
-    constructor(address spans, address actions, address styles, address readings, address scenarios, bytes memory links) {
+    constructor(address spans, address actions, address styles, address readings, address scenarios,
+                address personalTurns, bytes memory links) {
         require(links.length != 0 && links.length % 20 == 0 && styles.code.length == 501 &&
                 readings.code.length > 1 && readings.code.length % 20 == 1 &&
                 scenarios.code.length > 1 && scenarios.code.length % 20 == 1 &&
+                personalTurns.code.length > 1 && personalTurns.code.length % 20 == 1 &&
                 spans.code.length > 1 && actions.code.length == 561);
         companions = scenarios;
+        rapport = personalTurns;
         exchanges = readings;
         subjects = address(new ModelPage(links));
         phrases = styles;
@@ -99,16 +127,11 @@ contract OpenTalk {
         p.second = base + 3 + k;
     }
 
-    // Distinguish an explicit request for my view or a practical step
-    // from a statement. Only applied after accepting a conversation.
-    function opening(bytes calldata text, uint256 scores, uint256 seed) private pure returns (uint256) {
-        bytes32 p = bytes32(text) | bytes32(type(uint256).max / 255 * 32);
-        if (bytes7(p) == 'do you ' || bytes10(p) == 'would you ' || bytes9(p) == 'have you ' ||
-            bytes12(p) == 'what do you ' || bytes11(p) == 'how do you ' || bytes12(p) == 'what is your' ||
-            bytes11(p) == "what's your" || bytes11(p) == 'do u think ') return 6;
-        if (bytes9(p) == 'how do i ' || bytes10(p) == 'how can i ' || bytes13(p) == 'how should i ' ||
-            bytes14(p) == 'what should i ' || bytes11(p) == 'any advice ' || bytes9(p) == 'any tips ')
-            return uint16(scores) > uint16(scores >> 16) ? 9 : 8;
+    function opening(bytes calldata text, uint256 scores, uint256 seed) private view returns (uint256) {
+        uint256 move = Cadence.predict(moves, closingSentence(text), 0);
+        if (move == 2) return 6;
+        if (move == 4) return uint16(scores) > uint16(scores >> 16) ? 9 : 8;
+        if (move == 5) return 11;
         return Phrasing.choose(scores >> 80, seed, 0);
     }
 
@@ -263,6 +286,73 @@ contract OpenTalk {
         return episode(index, part, true, nextIsSecond);
     }
 
+    function compare(address contrasts, bytes calldata text, uint256 state) external view returns (uint256) {
+        return Contrast.predict(contrasts, text, state);
+    }
+
+    function replyTo(Turn last, uint256 move) private pure returns (Turn) {
+        if (move == 5) return last == Turn.Listen ? Turn.Heard : Turn.Listen;
+        if (move == 6) return last == Turn.Unsure ? Turn.Listen : Turn.Unsure;
+        if (move == 8) return last == Turn.Repair ? Turn.Listen : Turn.Repair;
+        if (move == 7 && last == Turn.Listen) return Turn.Heard;
+        if (move == 10 || move == 7) return last == Turn.Question ? Turn.Wonder : Turn.Question;
+        if (move == 2) return last == Turn.View ? Turn.Detail : Turn.View;
+        if (move == 11) return last == Turn.Example ? Turn.Detail : Turn.Example;
+        if (move == 4) return last == Turn.Step || last == Turn.Benefit ? Turn.Other : Turn.Step;
+        if (move == 1 || move == 3) {
+            if (last == Turn.Step) return Turn.Benefit;
+            if (last == Turn.Opening && move == 3) return Turn.Reason;
+            if (last == Turn.Question || last == Turn.Wonder) return move == 3 ? Turn.View :
+                last == Turn.Question ? Turn.Wonder : Turn.Question;
+            if (last == Turn.Detail) return Turn.Example;
+            if (last == Turn.Example) return Turn.View;
+            return Turn.Detail;
+        }
+        if (move == 9 || move == 12 || move == 13) return last == Turn.Heard ? Turn.Listen : Turn.Heard;
+        return Turn.None;
+    }
+
+    function reflect(bytes calldata text, uint256 cue) external view returns (uint256, uint256) {
+        uint256 index = anchored(cue) ? Grounding.index(cue) : 0;
+        uint256 prior = index > BASE ? index - BASE : 0;
+        uint256 kind = Exchange.infer(rapport, text, false, true, prior).kind;
+        // A request just to listen should keep an existing speaker's subject.
+        if (kind == 16 && prior == 0 && (cue & 0x80 != 0 || cue & 0xa0e0 == 0x60)) return (0, 0);
+        uint256 topic = kind > 0 && kind <= 16 ? kind : prior;
+        if (topic == 0) return (0, 0);
+        Turn part = Turn.Opening;
+        if (prior != 0 && (topic == prior || kind == 16)) {
+            topic = prior;
+            Turn last = Turn(uint256(Grounding.cursor(cue)));
+            uint256 family = last == Turn.Step || last == Turn.Other ? 1 :
+                last == Turn.Listen || last == Turn.Heard ? 4 :
+                last == Turn.Opening || last == Turn.Question || last == Turn.Wonder ? 3 : 5;
+            uint256 move = Cadence.predict(moves, text, family);
+            if (move >= 14) return (BRIDGES + move - 11, move == 14 ? (uint256(1) << 253) | 0x60 : 0x60);
+            if (kind == 16) move = 5;
+            // The joint reader also learns from complete answers. Cadence
+            // owns fragments such as "why?" and requests tied to a prior act.
+            if (kind > 16 && (move == 0 || move == 9))
+                move = uint8(bytes9(hex"090608050a0403020b")[kind - 17]);
+            if (move == 0 && text.length >= 12) {
+                // An answer to our question may be unlike any of the
+                // examples for this subject. Consult the narrative reader
+                // before interpreting its imagery as a writing request.
+                bytes32 prefix = bytes32(text) | bytes32(type(uint256).max / 255 * 32);
+                bool personal = text.length >= 24 && firstPerson(prefix);
+                if (family == 3 && text[text.length - 1] != '?' && (kind == prior || personal ||
+                    Cadence.predict(moves, text, Cadence.NARRATIVE) != 0 ||
+                    Exchange.read(exchanges, text, true).kind == OPEN)) move = 9;
+                else move = intent(text, 0);
+            }
+            if (move == 0 && kind == prior) move = 1;
+            part = replyTo(last, move);
+            if (part == Turn.None) return (0, 0);
+        }
+        uint256 label = PERSONAL + (topic - 1) * 14 + uint256(part) - 1;
+        return (label, Grounding.tag(BASE + topic, Grounding.Part(uint256(part)), topic == prior, false));
+    }
+
     function companion(bytes calldata text, uint256 cue) external view returns (uint256, uint256) {
         if (companionCue(cue)) {
             uint256 index = (((cue & 127) - SUBJECTS - 1) << 3) | (cue >> 253);
@@ -294,9 +384,12 @@ contract OpenTalk {
     }
 
     // Keep the two calibrated bands in sync with discourse._select.
+    function firstPerson(bytes32 p) private pure returns (bool) {
+        return bytes2(p) == 'i ' || bytes2(p) == "i'" || bytes3(p) == 'my ' || bytes3(p) == 'we ';
+    }
+
     function direct(bytes32 p) private pure returns (bool) {
-        return bytes2(p) == 'i ' || bytes2(p) == "i'" || bytes3(p) == 'my ' || bytes3(p) == 'we ' ||
-            bytes7(p) == 'do you ' || bytes9(p) == 'have you ' || bytes10(p) == 'would you ' ||
+        return firstPerson(p) || bytes7(p) == 'do you ' || bytes9(p) == 'have you ' || bytes10(p) == 'would you ' ||
             bytes7(p) == 'can we ' || bytes9(p) == 'could we ';
     }
 
@@ -330,6 +423,29 @@ contract OpenTalk {
         p.second = FRAMES + 3 * (subject - THEMES - 1) + index;
     }
 
+    // The second gate competes against literal object and task readers,
+    // not just against lessons. Both paths share the topic and its cursor.
+    function discussion(bytes calldata text, uint256 cue) external view returns (Plan memory p) {
+        uint256 previous;
+        bool switching = discussing(cue);
+        if (switching) {
+            // Only ordinary discussions use these seven bits as a theme.
+            // A second mention must not restart the question/idea cycle.
+            if (anchored(cue)) {
+                if (Grounding.cursor(cue) == Grounding.Part.Support) return p;
+            } else if (companionCue(cue)) {
+                if ((cue >> 8) & 15 == 15) return p;
+            } else if (!threaded(cue) && cue & 127 != 0 && cue & 127 <= SUBJECTS) {
+                if (family((cue >> 8) & 31) == 4) return p;
+                previous = cue & 127;
+            }
+        }
+        uint256 subject = Discourse.priority(subjects, text, switching);
+        if (subject == 0 || subject == previous) return p;
+        if (previous != 0 && Cadence.predict(moves, text, Cadence.NARRATIVE + previous) != 0) return p;
+        begin(p, subject, 0, text);
+    }
+
     function plan(bytes calldata text, uint256 cue, bool grounded) external view returns (Plan memory p) {
         if (text.length == 0 || text.length > 256) return p;
         uint256 previous = cue & 0x6080 == 0x6080 ? cue & 127 : 0;
@@ -340,8 +456,17 @@ contract OpenTalk {
         if (previous != 0) {
             uint256 last = (cue >> 8) & 31;
             move = Cadence.predict(moves, text, family(last));
-            if (move == 0 && text.length >= 12 &&
-                Cadence.predict(moves, text, Cadence.NARRATIVE + previous) != 0) move = 9;
+            if (move == 0 && text.length >= 12) {
+                // A long disclosure can drown out a short request or run
+                // past the move reader's word limit. Only rescue explicit
+                // requests, never a guess about a new subject.
+                bytes calldata ending = closingSentence(text);
+                if (ending.length != text.length) {
+                    uint256 ask = Cadence.predict(moves, ending, family(last));
+                    if (ask == 2 || ask == 4 || ask == 5 || ask == 11) move = ask;
+                }
+                if (move == 0 && Cadence.predict(moves, text, Cadence.NARRATIVE + previous) != 0) move = 9;
+            }
             if (text.length >= 12) move = intent(text, move);
             if (move != 0 && (move != 9 || last == 11 || last >= 29 || text.length < 24 || previous <= SITUATIONS)) {
                 continueTurn(p, previous, cue, move, text);
@@ -382,6 +507,10 @@ contract OpenTalk {
                 if (frame == 0) return p;
             }
         }
+        // Don't read the incidental nouns in a factual question as a
+        // request for advice. An explicit speech act can still redirect it.
+        if (grounded && previous == 0 && !specific && !story && text[text.length - 1] == '?' &&
+            Cadence.predict(moves, text, Cadence.SPEECH) == 0) return p;
         uint256 subject = Discourse.predict(subjects, text, personal, THEMES);
         // Strong first-person framing can turn a familiar factual subject
         // into a disclosure. An ordinary request about it is still a lesson.
@@ -391,7 +520,9 @@ contract OpenTalk {
         if (competing && kind > 5) return p;
         if (kind == 7 && previous == 0 && (cue & 0x80 != 0 || cue & 0xa0e0 == 0x60)) return p;
         if (subject == 0 && kind != 0) subject = THEMES + kind;
-        if (!grounded && previous == 0 && text.length >= 12) {
+        // A story or joke encore belongs to the voice that offered it.
+        bool encore = uint8(cue) < 90 && cue >> 254 != 0;
+        if (!grounded && previous == 0 && !encore && text.length >= 12) {
             // Only use the broader band if the existing readers didn't
             // find a subject. Sign-offs and resets belong to the voice.
             bool fallbackOnly = subject == 0 && !specific;

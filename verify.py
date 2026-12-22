@@ -86,7 +86,8 @@ def verify_language_sources(release, compiler):
                 ("large/OpenTalk", "OpenTalk", "open-talk.bin"),
                 ("large/Composer", "Composer", "composer.bin"),
                 ("large/Weave", "Weave", "weave.bin"),
-                ("large/Loom", "Loom", "loom.bin"))
+                ("large/Loom", "Loom", "loom.bin"),
+                ("large/Oracle", "Oracle", "oracle-deployment.bin"))
     outputs = {f"v2/language/{name}.sol": {contract: ["evm.bytecode.object"]}
                for name, contract, _ in programs}
     entry = "v2/language/Language.sol"
@@ -116,17 +117,25 @@ def verify_language(model):
     answer, _ = model.chat(question)
     if "masses" not in answer or model.prompt(question) != answer:
         raise ValueError("Fresh chat and prompt must both explain gravity")
-    for initial in (0, b""):
-        _, context = model.chat("Call me Mira", initial)
-        block, context = model.chat("What is the current block number?", context)
-        if "11155111" not in block or "block number is 1." not in block:
-            raise ValueError("Language did not read the local chain and block")
-        name, context = model.chat("What's my name?", context)
-        if "Mira" not in name or "Mira" in model.prompt("What's my name?"):
-            raise ValueError("Chat lost the name or a fresh prompt inherited it")
-        _, context = model.chat("Forget everything", context)
-        if context != initial:
-            raise ValueError("Conversation reset failed")
+    _, context = model.chat("Call me Mira")
+    block, context = model.chat("What is the current block number?", context)
+    if "11155111" not in block or "block number is 1." not in block:
+        raise ValueError("Language did not read the local chain and block")
+    name, context = model.chat("What's my name?", context)
+    if "Mira" not in name or "Mira" in model.prompt("What's my name?"):
+        raise ValueError("Chat lost the name or a fresh prompt inherited it")
+    _, context = model.chat("Forget everything", context)
+    if context != b"":
+        raise ValueError("Conversation reset failed")
+    _, context = model.chat("I feel sad today.", context)
+    _, context = model.chat("It's a bit easier now.", context)
+    earlier, context = model.chat("How did I feel earlier?", context)
+    if "sad earlier" not in earlier or "eased" not in earlier:
+        raise ValueError("Journal lost the change in feeling")
+    _, context = model.chat("Please stop asking about it.", context)
+    later, _ = model.chat("How did I feel earlier?", context)
+    if "won't bring it back up" not in later or "sad" in later:
+        raise ValueError("Chat resurfaced a subject after being asked to stop")
     _, journal = model.chat("I just put some new strings on an old acoustic guitar that I found.", b"")
     idea, journal = model.chat("Any ideas?", journal)
     reason, journal = model.chat("Why?", journal)
@@ -136,7 +145,7 @@ def verify_language(model):
         raise ValueError("Language arithmetic failed")
     if model.complete("Once upon a time") != ", there was a little girl named Lily.":
         raise ValueError("Unexpected greedy continuation")
-    print(f"Language: {len(model.pages)} stream pages; prompt, both chats, block, memory, reset, arithmetic and completion passed.")
+    print(f"Language: {len(model.pages)} stream pages; prompt, chat, block, memory, boundaries, reset, arithmetic and completion passed.")
 
 
 def verify_chat(model):

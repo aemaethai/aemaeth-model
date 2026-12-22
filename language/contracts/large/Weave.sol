@@ -21,7 +21,7 @@ function woven(uint256 cue) pure returns (bool) {
 }
 
 // For these moves bit 15 selects the alternative, not a generic follow-up.
-// Both chat signatures can then shorten or explain the same proposal.
+// The next turn can then shorten or explain the same proposal.
 function currentMove(uint256 cue) pure returns (uint256) {
     uint256 code = codeOf(cue);
     return cue & 0x60ff == 0x6080 && code > 20 && code <= 116 ? code - 20 : 0;
@@ -310,7 +310,7 @@ contract Weave {
         return ('', 0);
     }
 
-    function answer(bytes calldata text, uint256 cue) external view returns (string memory, uint256) {
+    function answer(bytes calldata text, uint256 cue, bool competing) external view returns (string memory, uint256) {
         bool active = woven(cue);
         uint256 code = active ? codeOf(cue) : 0;
         uint256 prior = currentMove(cue);
@@ -319,9 +319,10 @@ contract Weave {
             bytes12(opening) == 'my favorite ' || bytes13(opening) == 'my favourite ' ||
             bytes17(opening) == 'would you rather ') return ('', 0);
         bool inThread = threaded(cue);
-        if (inThread) {
-            (string memory reply, uint256 tag,) = loom.answer(text, cue);
-            if (tag != 0) return (reply, tag);
+        if (inThread || competing) {
+            if (!inThread && (discussing(cue) || text[text.length-1] == '?')) return ('', 0);
+            (string memory reply, uint256 tag,) = loom.answer(text, cue, competing);
+            if (competing || tag != 0) return (reply, tag);
         }
         Current.Reading memory r;
         if (prior != 0) {
@@ -364,7 +365,7 @@ contract Weave {
             // An answer to a pending choice can contain a vivid detail.
             // Let the original reader interpret statements in its thread.
             if ((!otherThread || r.question) && (priorRole == 0 || priorRole > 2)) {
-                (turn, mark, story) = loom.answer(text, cue);
+                (turn, mark, story) = loom.answer(text, cue, false);
                 if (mark != 0 && !story) return (turn, mark);
             }
         }
@@ -417,9 +418,7 @@ contract Weave {
         return (relate(r.kind, s.role, recast(text[s.start:s.end]), seed, s.referent), state(base + s.role));
     }
 
-    // The larger ABI can bind a pronoun to a mention from the user's
-    // actual earlier message, or regenerate a different edit of that text.
-    // The compact ABI never invents a name when those bytes are absent.
+    // Bind a pronoun to the user's earlier message or edit that text again.
     function bind(bytes calldata source, bytes calldata text, uint256 before, uint256 afterCue)
         external view returns (string memory)
     {

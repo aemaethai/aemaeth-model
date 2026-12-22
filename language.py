@@ -62,9 +62,12 @@ class Language:
             code = b"\0" + data
             return deploy(page_creation({"code": "0x" + code.hex(), "sha256": digest or sha256(code).hexdigest()}))
 
-        def indexed(name):
+        def indexed(name, *, sparse=False):
             data = artifact(name + ".bin")
-            return store(links(store(data[i:i + PAGE_SIZE]) for i in range(0, len(data), PAGE_SIZE)))
+            # EXTCODECOPY zero-fills the unused tail. Keep logical offsets
+            # fixed by trimming only after splitting into full-sized pages.
+            chunks = (data[i:i + PAGE_SIZE] for i in range(0, len(data), PAGE_SIZE))
+            return store(links(store(page.rstrip(b"\0") if sparse else page) for page in chunks))
 
         def fixed(name, *values):
             return deploy(artifact(name + ".bin") + arguments(*values))
@@ -84,15 +87,18 @@ class Language:
         directory = store(bytes([release["cuePages"]]) + primary.to_bytes(2, "big") + links(leaves))
         reader = deploy(constructor(artifact("rerank-deployment.bin"), self.pages[experts_end:rerank_end]))
         styles = store(links(self.pages[discourse_end:]))
-        actions, spans = indexed("cadence"), indexed("exchange")
+        actions, spans = indexed("cadence"), indexed("exchange", sparse=True)
         talk = deploy(constructor(artifact("open-talk.bin"), self.pages[rerank_end:discourse_end],
-                                  store(artifact("focus.bin")), actions, styles, spans, indexed("companion")))
+                                  store(artifact("focus.bin")), actions, styles, spans,
+                                  indexed("companion", sparse=True), indexed("rapport", sparse=True)))
 
         decoder = release["decoder"]
         persona = sum(topic << (10 * i) for i, topic in enumerate(decoder["persona"]["lessons"], 1))
-        writer = fixed("composer", indexed("conditions"), indexed("surface"), actions, spans, indexed("persona"),
-                       indexed("anchors"), indexed("thoughts"), indexed("requests"), indexed("listener"),
-                       indexed("intentions"), store(artifact("attention.bin")), store(artifact("keys.bin")),
+        oracle = fixed("oracle-deployment", indexed("oracle", sparse=True), actions)
+        writer = fixed("composer", indexed("conditions"), indexed("surface"), actions, spans,
+                       indexed("persona", sparse=True), indexed("anchors"), indexed("thoughts"),
+                       indexed("requests"), indexed("listener"), indexed("intentions", sparse=True),
+                       store(artifact("attention.bin")), store(artifact("keys.bin")), oracle,
                        persona, decoder["grounding"]["subjects"], decoder["intentions"]["subjects"])
         threads = fixed("loom", indexed("loom-weights"), actions)
         editor = fixed("weave", indexed("weave-policy"), indexed("weave-words"), store(artifact("weave-layer.bin")),
@@ -142,16 +148,16 @@ class Language:
         answer = field(offset).decode("utf-8")
         if offset == 32:
             return answer
-        state = int.from_bytes(raw[32:64], "big")
-        return answer, field(state) if isinstance(context, bytes) else state
+        return answer, field(int.from_bytes(raw[32:64], "big"))
 
     def prompt(self, message):
         return self._read("prompt(string)", message)
 
-    def chat(self, message, context=0):
-        """Start with b'' for the 1 KiB journal or 0 for a compact context."""
-        signature = "chat(string,bytes)" if isinstance(context, bytes) else "chat(string,uint256)"
-        return self._read(signature, message, context)
+    def chat(self, message, context=b""):
+        """Start empty, then pass the previous reply's journal back unchanged."""
+        if not isinstance(context, bytes):
+            raise TypeError("Chat context must be bytes")
+        return self._read("chat(string,bytes)", message, context)
 
     def complete(self, prefix, seed=0):
         return self._read("complete(string,uint256)", prefix, seed)

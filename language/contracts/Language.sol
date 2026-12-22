@@ -26,9 +26,20 @@ contract AemaethLanguage is Conversation {
     function chat(string calldata message, bytes calldata context)
         external view returns (string memory answer, bytes memory next)
     {
-        if (bytes(message).length > 256) revert PromptTooLong();
         if (context.length > 1024) revert Journal.InvalidMemory();
-        return journal.chat(message, context);
+        return exchange(message, context);
+    }
+
+    function exchange(string calldata message, bytes memory context)
+        private view returns (string memory answer, bytes memory next)
+    {
+        if (bytes(message).length > 256) revert PromptTooLong();
+        uint256 cue;
+        uint256 slot;
+        (answer, next, cue, slot) = journal.prepare(bytes(message), context);
+        if (bytes(answer).length != 0) return (answer, next);
+        (answer, cue) = turn(message, cue);
+        return journal.record(bytes(message), context, answer, cue, slot);
     }
 
     function study(uint256 topic, uint256 part) external view returns (string memory) {
@@ -37,7 +48,7 @@ contract AemaethLanguage is Conversation {
         bytes memory links = catalogue(directory);
         if (topic >= 1024 && part <= 4) return decode(links, 12288 + 5 * (topic - 1024) + part);
         if (topic == 1 && part < 24) return decode(links, 2560 + part);
-        if (topic == 0 && part >= 18432 && part < 23885)
+        if (topic == 0 && part >= 18432 && part < 24109)
             return decode(links, part);
         if (topic < 2 || part > 3) revert InvalidWeights();
         uint256 record = plan(links, PLAN, topic);
@@ -718,14 +729,13 @@ contract AemaethLanguage is Conversation {
     function introduce(bytes memory links, bytes memory name) private view returns (string memory) {
         string memory intro = name.length == 0 ? decode(links, 0) :
             string.concat(decode(links, 1), ' ', string(name), '.');
-        return string.concat(intro, ' ', LiveExperts(address(experts)).identity(),
+        return string.concat(intro, ' I speak as its oracle. ', LiveExperts(address(experts)).identity(),
             name.length == 0 ? ' What should I call you?' : '');
     }
 
     // Empty text is a private handoff between experts. Only visible text or
     // a clarification may leave chat(), including through the prompt() ABI.
-    function chat(string calldata message, uint256 context) public view returns (string memory answer, uint256 next) {
-        if (bytes(message).length > 256) revert PromptTooLong();
+    function turn(string calldata message, uint256 context) private view returns (string memory answer, uint256 next) {
         uint256 hint;
         (answer, next, hint) = respond(message, context);
         if (!spoken(answer)) {
@@ -875,10 +885,9 @@ contract AemaethLanguage is Conversation {
         bool learned = topic >= 358 && topic < 394 && !follow;
         if (handoff != Handoff.Resolved &&
             (recall || topic == 0 || topic >= limit || handoff != Handoff.None)) {
-            // The older decoder can spend over 11.6M gas on one long
-            // reply, before the nested call reserves. If it cannot fit,
-            // keep profile handling and clarify instead of starting it.
-            if (learned || gasleft() < 12_300_000) (answer, next) = journal.workshop(message, context);
+            // The voice can use over 11.6M gas. A direct call from the
+            // entry needs one EIP-150 reserve, not a journal round trip.
+            if (learned || gasleft() < 12_000_000) (answer, next) = journal.workshop(message, context);
             else (answer, next) = voice.chat(message, context);
             if (uint8(next) == 83) {
                 uint256 info = read(links, PLAN) >> 192;
@@ -912,7 +921,7 @@ contract AemaethLanguage is Conversation {
     }
 
     function prompt(string calldata message) external view returns (string memory answer) {
-        (answer,) = chat(message, 0);
+        (answer,) = exchange(message, "");
     }
 
     function piece(bytes memory links, bytes memory input, uint256 start, uint256 end) private view returns (uint256) {
